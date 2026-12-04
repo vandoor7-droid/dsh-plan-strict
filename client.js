@@ -34,7 +34,12 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     files: "目标文件（4 个）",
     reason: "原因",
     note: "purge 点「应用」重打后，宿主重启时自动纠正回期望态",
-    approval: "批准可见：exit_plan_mode 返回 approved=true 时会自动把「已批准」送进模型下一步（宿主侧强制，不依赖模型自觉）"
+    approval: "批准可见：exit_plan_mode 返回 approved=true 时会自动把「已批准」送进模型下一步（宿主侧强制，不依赖模型自觉）",
+    features: "运行时功能开关",
+    featApproval: "批准通知注入",
+    featStatus: "计划状态行",
+    featHint: "改动立即生效，无需重启（宿主每一步现读）",
+    featFailed: "开关写入失败："
   };
   const en = {
     nav: "Plan Mode",
@@ -58,7 +63,12 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     files: "Target files (4)",
     reason: "Reason",
     note: "After purge re-applies, host restart self-heals back to the expected state",
-    approval: "Approval visibility: an approved exit_plan_mode is forwarded into the model's next step by the host, not by the model"
+    approval: "Approval visibility: an approved exit_plan_mode is forwarded into the model's next step by the host, not by the model",
+    features: "Runtime features",
+    featApproval: "Approval notice injection",
+    featStatus: "Plan status line",
+    featHint: "Takes effect immediately; no restart needed (read on every step)",
+    featFailed: "Toggle write failed: "
   };
 
   function api(path, init) {
@@ -83,6 +93,23 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
       api("/dsh-plan-strict/status").then(setSt).catch((e) => setSt({ error: String((e && e.message) || e) }));
     }, []);
     useEffect(load, [load]);
+
+    const setFeature = (key, value) => {
+      if (busy) return
+      setBusy(true)
+      setNote("")
+      api("/dsh-plan-strict/setFeature", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ features: { [key]: value } })
+      })
+        .then((d) => {
+          if (d && d.ok) load()
+          else setNote(tr("featFailed") + (d && d.error && d.error.message ? d.error.message : JSON.stringify(d)))
+        })
+        .catch((e) => setNote(tr("featFailed") + String((e && e.message) || e)))
+        .finally(() => setBusy(false))
+    }
 
     const toggle = (strict) => {
       if (busy) return;
@@ -124,6 +151,22 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
           h("div", { style: rowStyle }, h("span", { style: kStyle }, tr("expected")),
             h("span", null, st.expectedStrict === null || st.expectedStrict === undefined ? tr("unset") : (st.expectedStrict ? tr("strict") : tr("soft")))),
           h("div", { style: rowStyle }, h("span", { style: kStyle }, tr("disk")), h("span", null, diskText))
+        ),
+        h("div", { style: card },
+          h("div", { style: { fontWeight: 600 } }, tr("features")),
+          [["approvalNotice", "featApproval"], ["planStatus", "featStatus"]].map(([key, label]) => {
+            const on = (st.features && st.features[key]) !== false
+            return h("label", { key, style: { display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.5 } },
+              h("input", {
+                type: "checkbox",
+                checked: on,
+                disabled: !enabled || busy,
+                onChange: (event) => setFeature(key, event.target.checked)
+              }),
+              h("span", null, tr(label))
+            )
+          }),
+          h("p", { style: { opacity: 0.55, margin: "6px 0 0", fontSize: 13 } }, tr("featHint"))
         ),
         h("div", { style: { marginTop: 12, display: "flex", gap: 8, flexWrap: "wrap" } },
           h("button", { style: btn, disabled: !enabled || busy, onClick: () => toggle(true) }, tr("actionStrict")),

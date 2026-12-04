@@ -1,5 +1,24 @@
 # 0.1.2
 
+## 新增：设置页两个运行时开关
+
+- 「批准通知注入」「计划状态行」两个 checkbox，落在设置 → 计划模式卡片
+- 开关存 `$DSH_HOME/dsh-plan-strict/state.json` 的 `features` 字段（与期望态并列，写入保留其它字段）
+- **热生效**：宿主每一步重读一次，无需重启
+- 新 RPC 端点 `features` / `setFeature`；web 路由 `POST /dsh-plan-strict/setFeature`
+
+## 修复
+
+- `readStateFile()` 兼容 UTF-8 BOM（外部编辑器如 `Set-Content -Encoding UTF8` 会写 BOM，原先会让 `readFeatures()` 静默退回默认值——lab 实测踩到）
+
+## 验证补充
+
+| 项 | 结果 |
+|---|---|
+| 单元测试 | 44/44（新增 features 7 项、rpc 2 项、wiring 2 项） |
+| UI 交互 | 两个 checkbox 渲染正确；点一下 → `state.json` 立即变 `approvalNotice:false`；再点回来 → 恢复 true |
+| 热生效（行为级） | 同一宿主进程、同一剧本：开关 ON → `afterHasNotice=true`；改 state.json 关掉 → **不重启**再跑 → `afterHasNotice=false`；再开 → 恢复 true |
+
 ## 新增：批准可见（宿主侧强制）
 
 - 新增 `lib/approval-notice.js`（纯函数）：`isNestedExitCall` / `isApproval` / `createNotice` / `mergeDecision` / `noticeDisabled`

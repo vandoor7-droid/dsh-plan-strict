@@ -80,6 +80,18 @@ PTC 预设下 `exit_plan_mode` 的批准结果是 log-only 子调用——它只
 
 另注册一个系统提示段 `plan-strict:status`（order = `PLAN_POLICY + 1`）：只有「本会话曾进入过计划模式、且当前已非激活」时输出一行状态说明，提示模型「没看到批准结果就说明还没批准」。两条机制互为补位：注入负责说清「刚刚批准了」，状态行负责说清「现在不在计划模式」。
 
+### 设置页的两个开关（v0.1.2）
+
+设置 → 计划模式 → 「运行时功能开关」：
+
+| 开关 | 关掉后 |
+|---|---|
+| 批准通知注入 | `exit_plan_mode` 的 `approved:true` 不再被送进模型下一步（回到官方原生行为） |
+| 计划状态行 | 不再追加「Plan mode is inactive…」那行系统提示 |
+
+两者**改动即时生效，不需要重启**：宿主每一步都会重读 `$DSH_HOME/dsh-plan-strict/state.json` 的 `features` 字段。
+开关存在同一个 state.json（与期望态 strict/soft 并列），写入走原子替换，并保留其它字段。
+
 ### 实现踩到的三个坑（都已修）
 
 1. **`tools/post-execute` 是 scope-filtered 事件**（按 `exec.agent` 分发）。插件类必须声明 `static inject = ['tools', ...]`，否则监听器挂在拿不到该 scope 的 fiber 上，**一次都不会被调用**。

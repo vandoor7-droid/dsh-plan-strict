@@ -4,6 +4,9 @@
 // 由源码行号在 README 中记录，属另一证据等级。
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import { installApprovalNotice, installPlanStatus } from '../lib/hooks.js'
 import { NOTICE_TEXT, DISABLE_ENV } from '../lib/approval-notice.js'
 
@@ -177,4 +180,43 @@ test('plan status: a throwing projection read never breaks assembly', () => {
   }
   assert.equal(host.sections[0].text({ agent: { session } }), '')
   assert.ok(host.logs.some(([level]) => level === 'warn'))
+})
+
+test('feature flag off: approval notice stays silent', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiring-feat-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  fs.mkdirSync(path.join(home, 'dsh-plan-strict'), { recursive: true })
+  fs.writeFileSync(path.join(home, 'dsh-plan-strict', 'state.json'), JSON.stringify({ features: { approvalNotice: false } }), 'utf8')
+  try {
+    const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
+    const result = { isError: false, value: { approved: true }, content: [] }
+    const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
+    assert.equal(decision.additionalContexts, undefined, 'flag off -> pure delegate')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    fs.rmSync(home, { recursive: true, force: true })
+  }
+})
+
+test('feature flag off: plan status section stays empty even after an entry', async () => {
+  const host = fakeCtx({ planActive: false })
+  mount(host)
+  const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiring-feat2-'))
+  const previous = process.env.DSH_HOME
+  process.env.DSH_HOME = home
+  fs.mkdirSync(path.join(home, 'dsh-plan-strict'), { recursive: true })
+  fs.writeFileSync(path.join(home, 'dsh-plan-strict', 'state.json'), JSON.stringify({ features: { planStatus: false } }), 'utf8')
+  try {
+    const session = { id: 's1' }
+    fire(host, 'session/event', session, { type: 'plan/mode', data: { active: true } })
+    assert.equal(host.sections[0].text({ agent: { session } }), '', 'flag off -> silent')
+  } finally {
+    if (previous === undefined) delete process.env.DSH_HOME
+    else process.env.DSH_HOME = previous
+    fs.rmSync(home, { recursive: true, force: true })
+  }
 })
