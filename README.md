@@ -62,3 +62,27 @@ node .scripts.../lab-verify   # scripts/lab-verify.mjs：对 lab 宿主树的可
 ```
 
 MIT License.
+
+## 批准可见（v0.1.2 新增，核心）
+
+PTC 预设下 `exit_plan_mode` 的批准结果是 log-only 子调用——它只写进会话日志（`docs/persistence-catalog.md`：「sub-calls never re-enter model context」），模型只看得见 `run_code` 程序自己的返回值；而 plan-mode 批准时又把对模型的叙述关掉（`dsh-plan-mode/src/index.ts` 的 `narrate:false`）。结果就是**驳回必知、批准永不可见**：模型会一直以为还在等你批准。
+
+本插件补上这条通道：监听 `tools/post-execute`，仅当
+
+- `exec.name === 'exit_plan_mode'` 且 `exec.parent !== undefined`（PTC 嵌套调用，不是原生直调）
+- `result.isError !== true` 且 `result.value.approved === true`
+
+时，先 `await next()`（保留下游的 block/replace 语义），再把一条「计划已获批准，立即执行」的 user 消息并入 `additionalContexts`，由宿主转发到**外层 `run_code`**，在下一次请求进入模型。
+
+反向开关：`PLAN_STRICT_NO_NOTICE=1` 关闭本轮注入（lab 反向对照用）。
+
+### 与「计划状态行」的关系
+
+另注册一个系统提示段 `plan-strict:status`（order = `PLAN_POLICY + 1`）：只有「本会话曾进入过计划模式、且当前已非激活」时输出一行状态说明，提示模型「没看到批准结果就说明还没批准」。两条机制互为补位：注入负责说清「刚刚批准了」，状态行负责说清「现在不在计划模式」。
+
+### 实现踩到的三个坑（都已修）
+
+1. **`tools/post-execute` 是 scope-filtered 事件**（按 `exec.agent` 分发）。插件类必须声明 `static inject = ['tools', ...]`，否则监听器挂在拿不到该 scope 的 fiber 上，**一次都不会被调用**。
+2. **`source.kind: 'plugin'` 在 0.2.2-rc.5 上不可用**——append 失败会让整条后序流程断掉（表现是「批准之后再也没有下一次请求」）。改用宿主确定的 `{ kind: 'user' }`。较新的 alpha 线才有插件来源扩展。
+3. **`run_code` 默认 120s 预算会把「等人工审核」的调用一起掐死**（lab 里表现为 `ask_user_question was aborted before the user answered` + 父调用 timeout）。调用 `exit_plan_mode` 的程序要显式传 `timeoutMs`。
+

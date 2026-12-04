@@ -1,3 +1,32 @@
+# 0.1.2
+
+## 新增：批准可见（宿主侧强制）
+
+- 新增 `lib/approval-notice.js`（纯函数）：`isNestedExitCall` / `isApproval` / `createNotice` / `mergeDecision` / `noticeDisabled`
+- 新增 `lib/hooks.js`（零宿主依赖，可脱离 cordis 单测）：`installApprovalNotice` / `installPlanStatus`
+- `tools/post-execute` 监听：PTC 嵌套的 `exit_plan_mode` 返回 `approved:true` 时，把「计划已获批准，立即执行」并入 `additionalContexts`，经外层 `run_code` 送达下一次请求
+- 新增系统提示段 `plan-strict:status`：仅在「曾进入计划模式且当前非激活」时输出一行状态说明
+- 反向开关 `PLAN_STRICT_NO_NOTICE=1`
+
+## 修复
+
+- `static inject = ['tools', 'systemPrompt', 'sessionProjections']`——`tools/post-execute` 是 scope-filtered 事件，缺 inject 时监听器不会被调用
+- 消息 source 由 `kind:'plugin'` 改为 `kind:'user'`——前者在 0.2.2-rc.5 上 append 失败并中断整条流程
+- `status()` 的版本号改为读 `package.json`（原先硬编码 `0.1.0`）
+- `scripts.test` 改为 `node --test "tests/*.spec.mjs"`（Node 24 下 `node --test tests/` 报 MODULE_NOT_FOUND）
+
+## 验证（lab 实测，`D:\dsh-lab` 隔离实例）
+
+| 项 | 结果 |
+|---|---|
+| 单元测试 | 23 项（approval-notice 9 + wiring 10 + 既有核心 14 中的新增部分） |
+| 全量回归 | **33/33 pass** |
+| V-B 无头浏览器 | Edge headless：`/plan` → 审核卡 `[data-plan-review-key]` 渲染 → 点「确认执行」成功，截图 `docs/settings-0.1.2.png` |
+| V-C 行为级（核心） | 假 provider 剧本：`providerCalls=3`、`firstHasNotice=false`、**`afterHasNotice=true`**、`afterHasSubmitted=true`（未改工具、只补上下文） |
+| V-C 反向对照 | `PLAN_STRICT_NO_NOTICE=1` 同样 3 次请求但 `afterHasNotice=false`，因果成立 |
+
+---
+
 # Changelog
 
 ## 0.1.1 (2026-11-24)

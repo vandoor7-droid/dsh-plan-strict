@@ -33,7 +33,8 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     failPrefix: "失败：",
     files: "目标文件（4 个）",
     reason: "原因",
-    note: "purge 点「应用」重打后，宿主重启时自动纠正回期望态"
+    note: "purge 点「应用」重打后，宿主重启时自动纠正回期望态",
+    approval: "批准可见：exit_plan_mode 返回 approved=true 时会自动把「已批准」送进模型下一步（宿主侧强制，不依赖模型自觉）"
   };
   const en = {
     nav: "Plan Mode",
@@ -56,7 +57,8 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     failPrefix: "Failed: ",
     files: "Target files (4)",
     reason: "Reason",
-    note: "After purge re-applies, host restart self-heals back to the expected state"
+    note: "After purge re-applies, host restart self-heals back to the expected state",
+    approval: "Approval visibility: an approved exit_plan_mode is forwarded into the model's next step by the host, not by the model"
   };
 
   function api(path, init) {
@@ -131,6 +133,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
         note ? h("p", { style: { margin: "10px 0 0" } }, note) : null,
         h("p", { style: { opacity: 0.65, margin: "8px 0 0", fontSize: 13 } }, tr("restartHint")),
         h("p", { style: { opacity: 0.55, margin: "4px 0 0", fontSize: 13 } }, tr("note")),
+        h("p", { style: { opacity: 0.55, margin: "4px 0 0", fontSize: 13 } }, tr("approval")),
         h("div", { style: card },
           h("div", { style: { fontWeight: 600 } }, tr("files")),
           h("ul", { style: { margin: "6px 0 0", paddingLeft: 18 } },
