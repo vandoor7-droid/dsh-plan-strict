@@ -2,6 +2,8 @@
 
 dsh-purge #63（OFFICIAL_PLAN_MODE_NEUTRAL，计划模式软化）的**单补丁开关**：在「严格官方计划模式」与「破甲软化计划模式」之间一键切换，四目标 × 三处句子**逐字节可逆替换**。
 
+> GitHub：<https://github.com/vandoor7-droid/dsh-plan-strict> ｜ Gitee 镜像（只读）：<https://gitee.com/vandoor2/dsh-plan-strict>
+
 ![设置页：计划模式严格开关（lab 实测截图）](docs/settings.png)
 
 ## 它解决什么
