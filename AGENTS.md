@@ -16,3 +16,15 @@
 - 镜像侧不单独产生提交：任何提交先在 GitHub 侧成立，再同步过去；若两侧分叉，以 `origin` 为准对齐镜像。
 - 一步到位（推 main + tags 并自动核对）：`node scripts/push-both.mjs`；只推 tag：`node scripts/push-both.mjs --tags-only`。
 - 该脚本在任一侧推送失败或两侧 refs 不一致时**非零退出**，不要忽略退出码。
+
+### 同步判定的基准是 tree，不是 commit SHA
+
+- 「两侧内容一致」看的是 **tree 哈希**（只由文件内容与结构决定），不是 commit SHA。
+  commit SHA 把 author/committer/message 的字节编码也算进去，同一个改动走不同通道会得到不同 SHA：
+  GitHub 的 Git Data API 创建 commit 时会剥掉 message 末尾的换行，导致同内容不同 SHA
+  （2026-12-05 实例：本地/Gitee `8e6f8ab` vs GitHub `0d8ef4c`，tree 同为 `18130e64…`）。
+- `scripts/push-both.mjs` 因此先比 SHA，不同再比 tree；tree 相同就跳过该侧推送，
+  避免非 fast-forward 误报为失败。
+- `github.com:443` 不可达而 `api.github.com` 可用时，`git push` 会失败。此时用
+  Git Data API（blobs → tree(base_tree) → commit → ref）推送，并核对生成的 tree 与本地一致；
+  commit SHA 可以不同，内容必须相同。

@@ -51,9 +51,38 @@ for (const name of [SOURCE, MIRROR]) {
   }
 }
 
+/**
+ * 远端是否已经有同样的内容。
+ *
+ * 有些通道（GitHub Git Data API）会把 commit message 末尾的换行剥掉，
+ * 同一个改动因此得到不同的 commit SHA，但 tree 一模一样。这种情况下
+ * 再 `git push` 会因为非 fast-forward 失败，而实际上没有任何内容缺失。
+ * 2026-12-05 就是这样：本地/Gitee 是 8e6f8ab，GitHub 是 0d8ef4c，tree 同为 18130e64。
+ */
+function remoteAlreadyHasContent(remote, branch) {
+  let rows
+  try {
+    rows = git(['ls-remote', remote, 'refs/heads/' + branch]).split(/\r?\n/).filter(Boolean)
+  } catch {
+    // 探测失败就当作「需要推送」，让随后的 push 报出真正的网络错误，而不是在这里崩溃
+    return false
+  }
+  if (rows.length === 0) return false
+  const remoteSha = rows[0].split(/\s+/)[0]
+  const localSha = git(['rev-parse', 'HEAD'])
+  const localTree = git(['rev-parse', 'HEAD^{tree}'])
+  if (remoteSha === localSha) return true
+  const remoteTree = treeOfRef(remote, 'refs/heads/' + branch, 'refs/pushvfy/chk-' + remote)
+  if (remoteTree === localTree) {
+    console.log('  ' + remote + ': same tree ' + localTree.slice(0, 10) + '… already present (commit SHA differs, content identical) — skip')
+    return true
+  }
+  return false
+}
+
 if (!tagsOnly) {
-  step('push branch ' + BRANCH, ['push', SOURCE, BRANCH])
-  step('mirror branch ' + BRANCH, ['push', MIRROR, BRANCH])
+  if (dryRun || !remoteAlreadyHasContent(SOURCE, BRANCH)) step('push branch ' + BRANCH, ['push', SOURCE, BRANCH])
+  if (dryRun || !remoteAlreadyHasContent(MIRROR, BRANCH)) step('mirror branch ' + BRANCH, ['push', MIRROR, BRANCH])
 }
 step('push tags', ['push', SOURCE, '--tags'])
 step('mirror tags', ['push', MIRROR, '--tags'])
@@ -63,7 +92,27 @@ if (dryRun) {
   process.exit(0)
 }
 
-/** 两侧同名 ref 必须指向同一对象。 */
+/**
+ * 两侧内容是否一致，以 **tree 哈希** 为准。
+ *
+ * commit SHA 会把 author/committer/message 的字节编码也算进去，所以同一个改动
+ * 经不同通道（git 协议 vs Git Data API）推送会得到不同 SHA，但内容一字不差。
+ * tree 哈希只由文件内容和结构决定，才是「内容一致」的可验证指纹。
+ * 2026-12-05 就是这样：github.com:443 不可达，改用 api.github.com 的 Git Data API
+ * 推送，tree 两侧同为 18130e64…，commit SHA 却不同。
+ */
+function treeOfRef(remote, ref, tmpRef) {
+  try {
+    git(['fetch', '--no-tags', '--force', remote, ref + ':' + tmpRef])
+    return git(['rev-parse', tmpRef + '^{tree}'])
+  } catch {
+    return undefined
+  } finally {
+    try { git(['update-ref', '-d', tmpRef]) } catch { /* 临时 ref 清理失败不影响判定 */ }
+  }
+}
+
+/** 两侧同名 ref 必须指向同一内容；SHA 相同直接通过，不同则比 tree。 */
 function compare(pattern, label) {
   const src = git(['ls-remote', SOURCE, pattern]).split(/\r?\n/).filter(Boolean)
   const dst = git(['ls-remote', MIRROR, pattern]).split(/\r?\n/).filter(Boolean)
@@ -73,13 +122,41 @@ function compare(pattern, label) {
     .sort()
   const a = normalize(src)
   const b = normalize(dst)
-  const same = a.length === b.length && a.every((row, i) => row === b[i])
-  console.log(label + ': ' + (same ? 'in sync (' + a.length + ' refs)' : 'MISMATCH'))
-  if (!same) {
-    console.log('  ' + SOURCE + ': ' + (a.join(', ') || '(none)'))
-    console.log('  ' + MIRROR + ': ' + (b.join(', ') || '(none)'))
-    process.exitCode = 2
+  const identical = a.length === b.length && a.every((row, i) => row === b[i])
+  if (identical) {
+    console.log(label + ': in sync (' + a.length + ' refs, same SHAs)')
+    return
   }
+  // SHA 不同：逐 ref 比 tree
+  let drift = 0
+  for (let i = 0; i < Math.max(a.length, b.length); i += 1) {
+    const left = a[i]
+    const right = b[i]
+    if (left === undefined || right === undefined) {
+      console.log('  ' + label + ': ref set differs — ' + (left ?? right))
+      drift += 1
+      continue
+    }
+    const [refA, shaA] = left.split('=')
+    const [refB, shaB] = right.split('=')
+    if (refA !== refB) {
+      console.log('  ' + label + ': ref order/content differs at ' + refA + ' vs ' + refB)
+      drift += 1
+      continue
+    }
+    if (shaA === shaB) continue
+    // 指向 tag 对象的 ^ 行等无法直接 fetch 成 tree 的，跳过 tree 比对但仍算不同
+    const treeA = treeOfRef(SOURCE, refA, 'refs/pushvfy/src')
+    const treeB = treeOfRef(MIRROR, refA, 'refs/pushvfy/dst')
+    if (treeA !== undefined && treeA === treeB) {
+      console.log('  ' + refA + ': same tree ' + treeA.slice(0, 10) + '… (different commit SHAs, content identical)')
+    } else {
+      console.log('  ' + refA + ': CONTENT MISMATCH (' + (treeA ?? '?').slice(0, 10) + ' vs ' + (treeB ?? '?').slice(0, 10) + ')')
+      drift += 1
+    }
+  }
+  console.log(label + ': ' + (drift === 0 ? 'in sync by tree, ' + a.length + ' refs' : 'MISMATCH'))
+  if (drift > 0) process.exitCode = 2
 }
 
 compare('refs/heads/' + BRANCH, 'branch ' + BRANCH)
