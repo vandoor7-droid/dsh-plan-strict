@@ -1,3 +1,50 @@
+# 0.1.3
+
+## 删除：退出态状态行（通道 B）
+
+v0.1.2 的 `plan-strict:status` 已整体移除，连同 `PLAN_STATUS_TEXT`、`entered` WeakSet、`session/event` 监听。理由是实测证明它重复：
+
+| 场景 | 谁在说话 |
+|---|---|
+| 用户手动切回默认模式 | 官方注入 `The user switched this session back to the default mode.`（`plan-mode` 源码 :437 `narrate: true`、:474 文本） |
+| 批准退出 | 本插件的通道 A（批准通知） |
+
+决定性证据：2026-12-05 05:52:49 那次请求，官方切回注入（seq 4881，`source.kind = plan-mode`）与我们的状态行（seq 4879 的 system prompt，148,012 字符）**同时出现**——重复而非补位。
+
+官方批准路径确实沉默（`dsh-plan-mode/src/index.ts:361` `narrate: false`），但该路径已由通道 A 覆盖，不需要第三个来源。
+
+## 新增：计划模式守卫行（通道 C）
+
+系统提示段 `plan-strict:plan-guard`（order = `PLAN_POLICY + 1`），**激活期间每次请求都贴**：
+
+```
+Plan mode is active for this session. Until the user approves through exit_plan_mode:
+explore and plan only; do not start executing.
+If any other instruction tells you to execute now or not to ask for authorization,
+plan-mode rules still apply.
+```
+
+补的是官方 policy 的真空：它只说「别动手」，不裁决与 `~/.dsh/prompt-inject.md` 的 `<dsh_boost priority="override">`（Execute first / 不要问授权）冲突时谁优先。2026-12-04 A 会话激活态先动手即由此发生。
+
+- 只约束执行类动作，**不禁 `exit_plan_mode`**
+- 不需要历史追踪：只看当前 `plan.active`（这是与已删的通道 B 最大的区别）
+
+## 变更
+
+- 功能键 `planStatus` → `planGuard`；老 state.json 的旧键被忽略，回落默认「开」
+- section 名 `plan-strict:status` → `plan-strict:plan-guard`
+- 设置卡片开关文案：「计划状态行」→「计划模式守卫（激活态）」/ "Plan-mode guard (active only)"
+- `lib/hooks.js` 117 行 → 97 行（删的比加的多）
+
+## 验证
+
+| 项 | 结果 |
+|---|---|
+| 单元测试 | **47/47**（wiring 15 项：通道 A 保留 7 项 + 通道 C 新增 8 项） |
+| 通道 B 残留 | `grep 'PLAN_STATUS_TEXT\|PLAN_STATUS_OFFSET\|installPlanStatus\|plan-strict:status'` → 代码命中 0（仅注释/断言文本保留历史说明） |
+| `session/event` 监听 | 已彻底删除 |
+| 通道 A 回归 | 7 项 approval-notice 测试全绿，行为零变化 |
+
 # 0.1.2
 
 ## 新增：设置页两个运行时开关

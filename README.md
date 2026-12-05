@@ -78,18 +78,38 @@ PTC 预设下 `exit_plan_mode` 的批准结果是 log-only 子调用——它只
 
 反向开关：`PLAN_STRICT_NO_NOTICE=1` 关闭本轮注入（lab 反向对照用）。
 
-### 与「计划状态行」的关系
+### 第二条：计划模式守卫行（v0.1.3）
 
-另注册一个系统提示段 `plan-strict:status`（order = `PLAN_POLICY + 1`）：只有「本会话曾进入过计划模式、且当前已非激活」时输出一行状态说明，提示模型「没看到批准结果就说明还没批准」。两条机制互为补位：注入负责说清「刚刚批准了」，状态行负责说清「现在不在计划模式」。
+另注册一个系统提示段 `plan-strict:plan-guard`（order = `PLAN_POLICY + 1`），**计划模式激活期间每次请求都贴一行**：
 
-### 设置页的两个开关（v0.1.2）
+> Plan mode is active for this session. Until the user approves through exit_plan_mode: explore and plan only; do not start executing. If any other instruction tells you to execute now or not to ask for authorization, plan-mode rules still apply.
+
+它补的是官方 plan policy 的空白：policy 只说「别动手」，**没有裁决**它与 `~/.dsh/prompt-inject.md` 里 `<dsh_boost priority="override">`（"Execute first / do not ask for authorization"）冲突时谁优先。2026-12-04 那次「计划模式里先动手」就是 boost 压过 policy。
+
+只约束执行类动作，**不禁 `exit_plan_mode`**，不会把模型绑死在计划模式里。
+
+### v0.1.3 删掉了什么：退出态状态行
+
+v0.1.2 曾注册 `plan-strict:status`，在「曾进入计划模式 + 当前已退出」时说一行。v0.1.3 **已删除**，实测证据如下：
+
+| 场景 | 谁在说话 | 我们的状态行还有价值吗 |
+|---|---|---|
+| 计划模式激活 | 官方 plan policy | 不适用（本段已改由守卫行覆盖空白） |
+| 用户手动切回默认模式 | 官方注入 `The user switched this session back to the default mode.` | **无 —— 重复** |
+| 批准退出 | 通道 A（本插件的批准通知） | **无 —— 重复** |
+
+关键实测：2026-12-05 05:52:49 那次请求里，官方切回注入（`source.kind = plan-mode`）与我们那行状态**同时出现**，确认是重复而非补位。官方批准路径确实沉默（`dsh-plan-mode/src/index.ts:361` → `narrate: false`），但那条路径已由通道 A 覆盖，不需要第三个来源。
+
+### 设置页的两个开关（v0.1.3）
 
 设置 → 计划模式 → 「运行时功能开关」：
 
 | 开关 | 关掉后 |
 |---|---|
 | 批准通知注入 | `exit_plan_mode` 的 `approved:true` 不再被送进模型下一步（回到官方原生行为） |
-| 计划状态行 | 不再追加「Plan mode is inactive…」那行系统提示 |
+| 计划模式守卫（激活态） | 计划模式激活期间不再追加守卫行 |
+
+> 老版本 state.json 里的 `features.planStatus` 键在 v0.1.3 起被忽略（改名 `planGuard`），回落到默认值「开」。
 
 两者**改动即时生效，不需要重启**：宿主每一步都会重读 `$DSH_HOME/dsh-plan-strict/state.json` 的 `features` 字段。
 开关存在同一个 state.json（与期望态 strict/soft 并列），写入走原子替换，并保留其它字段。

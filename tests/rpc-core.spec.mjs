@@ -40,17 +40,17 @@ test('endpoints: features / setFeature validate payloads', async () => {
   const rpc = planStrictRpc({
     status: () => ({ ok: true }),
     set: (s) => { calls.push(['set', s]); return { ok: true } },
-    features: () => ({ approvalNotice: true, planStatus: false }),
+    features: () => ({ approvalNotice: true, planGuard: false }),
     setFeatures: (patch) => { calls.push(['features', patch]); return { ok: true, value: { features: { ...patch } } } },
   })
-  assert.deepEqual(await rpc('features', {}), { ok: true, value: { approvalNotice: true, planStatus: false } })
+  assert.deepEqual(await rpc('features', {}), { ok: true, value: { approvalNotice: true, planGuard: false } })
   assert.equal((await rpc('features', { x: 1 })).ok, false, 'features rejects a payload')
   assert.equal((await rpc('setFeature', {})).ok, false, 'empty patch is refused')
   assert.equal((await rpc('setFeature', { nope: true })).ok, false, 'unknown key is refused')
   assert.equal((await rpc('setFeature', { approvalNotice: 'yes' })).ok, false, 'non-boolean is refused')
-  const applied = await rpc('setFeature', { features: { planStatus: true } })
+  const applied = await rpc('setFeature', { features: { planGuard: true } })
   assert.equal(applied.ok, true)
-  assert.deepEqual(calls.at(-1), ['features', { planStatus: true }])
+  assert.deepEqual(calls.at(-1), ['features', { planGuard: true }])
 })
 
 test('setFeature: absent implementation fails soft with unsupported', async () => {

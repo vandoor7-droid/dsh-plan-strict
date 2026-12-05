@@ -38,22 +38,22 @@ test('readFeatures: no state file -> both defaults on', () => {
 test('readFeatures: legacy state without features -> defaults on', () => {
   withHome((home) => {
     writeState(home, { strict: true, updatedAt: '2026-12-04T00:00:00Z' })
-    assert.deepEqual(readFeatures(), { approvalNotice: true, planStatus: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: true, planGuard: true })
   })
 })
 
 test('readFeatures: explicit false survives, missing key falls back to default', () => {
   withHome((home) => {
     writeState(home, { strict: false, features: { approvalNotice: false } })
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planStatus: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true })
   })
 })
 
 test('writeFeatures: patches one key and preserves strict/updatedAt', () => {
   withHome((home) => {
     writeState(home, { strict: true, updatedAt: '2026-12-04T00:00:00Z' })
-    const next = writeFeatures({ planStatus: false })
-    assert.deepEqual(next, { approvalNotice: true, planStatus: false })
+    const next = writeFeatures({ planGuard: false })
+    assert.deepEqual(next, { approvalNotice: true, planGuard: false })
     const state = readState(home)
     assert.equal(state.strict, true, 'strict untouched')
     assert.equal(state.updatedAt, '2026-12-04T00:00:00Z', 'updatedAt untouched')
@@ -64,16 +64,16 @@ test('writeFeatures: patches one key and preserves strict/updatedAt', () => {
 test('writeFeatures: two calls accumulate independently', () => {
   withHome((home) => {
     writeFeatures({ approvalNotice: false })
-    const next = writeFeatures({ planStatus: false })
-    assert.deepEqual(next, { approvalNotice: false, planStatus: false })
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planStatus: false })
+    const next = writeFeatures({ planGuard: false })
+    assert.deepEqual(next, { approvalNotice: false, planGuard: false })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: false })
   })
 })
 
 test('writeFeatures: non-boolean values are ignored rather than coerced', () => {
   withHome((home) => {
-    writeFeatures({ approvalNotice: 'false', planStatus: 0 })
-    assert.deepEqual(readFeatures(), { approvalNotice: true, planStatus: true })
+    writeFeatures({ approvalNotice: 'false', planGuard: 0 })
+    assert.deepEqual(readFeatures(), { approvalNotice: true, planGuard: true })
   })
 })
 
@@ -81,8 +81,8 @@ test('readFeatures: tolerates a UTF-8 BOM written by external editors', () => {
   withHome((home) => {
     const dir = path.join(home, 'dsh-plan-strict')
     fs.mkdirSync(dir, { recursive: true })
-    const body = JSON.stringify({ strict: true, features: { approvalNotice: false, planStatus: true } })
+    const body = JSON.stringify({ strict: true, features: { approvalNotice: false, planGuard: true } })
     fs.writeFileSync(path.join(dir, 'state.json'), '\uFEFF' + body, 'utf8')
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planStatus: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true })
   })
 })

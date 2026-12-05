@@ -37,7 +37,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     approval: "批准可见：exit_plan_mode 返回 approved=true 时会自动把「已批准」送进模型下一步（宿主侧强制，不依赖模型自觉）",
     features: "运行时功能开关",
     featApproval: "批准通知注入",
-    featStatus: "计划状态行",
+    featGuard: "计划模式守卫（激活态）",
     featHint: "改动立即生效，无需重启（宿主每一步现读）",
     featFailed: "开关写入失败："
   };
@@ -66,7 +66,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     approval: "Approval visibility: an approved exit_plan_mode is forwarded into the model's next step by the host, not by the model",
     features: "Runtime features",
     featApproval: "Approval notice injection",
-    featStatus: "Plan status line",
+    featGuard: "Plan-mode guard (active only)",
     featHint: "Takes effect immediately; no restart needed (read on every step)",
     featFailed: "Toggle write failed: "
   };
@@ -154,7 +154,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
         ),
         h("div", { style: card },
           h("div", { style: { fontWeight: 600 } }, tr("features")),
-          [["approvalNotice", "featApproval"], ["planStatus", "featStatus"]].map(([key, label]) => {
+          [["approvalNotice", "featApproval"], ["planGuard", "featGuard"]].map(([key, label]) => {
             const on = (st.features && st.features[key]) !== false
             return h("label", { key, style: { display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.5 } },
               h("input", {
