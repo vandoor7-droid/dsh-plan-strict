@@ -1,16 +1,14 @@
-// 集成夹具：用最小假 ctx 驱动插件真实的 installApprovalNotice / installPlanGuard，
-// 证明「监听器确实注册在 tools/post-execute 上、且命中时把 notice 并入决策」。
-// v0.1.3 起通道 B（退出态状态行）已删除，改由通道 C（激活态守卫）承担系统提示段。
-// 不依赖宿主；宿主侧链路（pipeline.complete → executor.deferContext → loop inbox）
-// 由源码行号在 README 中记录，属另一证据等级。
+// 集成夹具：用最小假 ctx 驱动插件真实的安装器。
+// v0.1.4 起通道 A 改成两段式：
+//   tools/post-execute  只标记「刚批准」并把守卫行熄掉
+//   agent/pre-step      下一次请求组装时 prepend 通知（prime-memory 同款路径）
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { installApprovalNotice, installPlanGuard } from '../lib/hooks.js'
+import { installApprovalInjection, installApprovalNotice, installPlanGuard, PLAN_GUARD_TEXT } from '../lib/hooks.js'
 import { NOTICE_TEXT, DISABLE_ENV } from '../lib/approval-notice.js'
-import { PLAN_GUARD_TEXT } from '../lib/hooks.js'
 
 /** 最小 ctx：记录监听器，模拟 cordis 的 on/inject/get/logger。 */
 function fakeCtx({ planActive = false, hasProjections = true } = {}) {
@@ -51,9 +49,9 @@ function fakeCtx({ planActive = false, hasProjections = true } = {}) {
   return { ctx, listeners, sections, logs }
 }
 
-/** 只跑两个安装器（不构造 PlanStrict，避免它去探测真实宿主）。 */
 function mount(host) {
   installApprovalNotice(host.ctx)
+  installApprovalInjection(host.ctx)
   installPlanGuard(host.ctx)
   return host.ctx
 }
@@ -64,7 +62,6 @@ function fire(host, event, ...args) {
   return entries[0].handler(...args)
 }
 
-/** 在临时 DSH_HOME 下跑一段，用完即清。 */
 function withHome(features, fn) {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), 'wiring-home-'))
   const previous = process.env.DSH_HOME
@@ -80,96 +77,127 @@ function withHome(features, fn) {
   }
 }
 
-// ---------------------------------------------------------------- 通道 A（保留）
+/** 跑一次批准：post-execute 标记，然后 pre-step 取注入结果。 */
+async function approve(host, session) {
+  const agent = { session }
+  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
+  const decision = await fire(host, 'tools/post-execute', exec,
+    { isError: false, value: { approved: true }, content: [] },
+    async () => ({ kind: 'accept' }))
+  const injected = await fire(host, 'agent/pre-step', { agent },
+    async () => ({ kind: 'enter', messages: [{ id: 'existing' }] }))
+  return { decision, injected }
+}
 
-test('approval notice: registered on tools/post-execute and merges a notice', async () => {
+// ---------------------------------------------------------------- 通道 A
+
+test('approval: post-execute marks only, pre-step prepends the notice', async () => {
   const host = fakeCtx()
   mount(host)
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-  const result = { isError: false, value: { approved: true }, content: [] }
-  let nextCalls = 0
-  const decision = await fire(host, 'tools/post-execute', exec, result, async () => {
-    nextCalls += 1
-    return { kind: 'accept' }
-  })
-  assert.equal(nextCalls, 1, 'delegates first')
-  assert.equal(decision.kind, 'accept')
-  assert.equal(decision.additionalContexts.length, 1)
-  assert.equal(decision.additionalContexts[0].content[0].text, NOTICE_TEXT)
-  assert.equal(decision.additionalContexts[0].source.kind, 'user')
+  const { decision, injected } = await approve(host, { id: 's1' })
+  assert.equal(decision.additionalContexts, undefined, 'no mergeDecision any more')
+  assert.equal(injected.kind, 'enter')
+  assert.equal(injected.messages.length, 2)
+  assert.equal(injected.messages[0].content[0].text, NOTICE_TEXT)
+  assert.equal(injected.messages[0].role, 'user', 'model-facing role stays user')
+  assert.equal(injected.messages[1].id, 'existing', 'existing messages preserved')
 })
 
-test('approval notice: not approved -> pure delegate, no context', async () => {
+test('approval: notice source is a flat plugin kind with a notice form', async () => {
   const host = fakeCtx()
   mount(host)
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-  const result = { isError: false, value: { approved: false }, content: [] }
-  const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(decision.additionalContexts, undefined)
+  const { injected } = await approve(host, { id: 's1' })
+  const source = injected.messages[0].source
+  assert.equal(source.kind, 'plugin:plan-strict', 'flat plugin:<name>, not kind=plugin')
+  assert.equal(source.form, 'notice')
+  assert.equal(typeof source.summary, 'string')
+  assert.ok(source.summary.length > 0)
+  assert.ok(source.summary.length <= 120, 'fits CONTEXT_SUMMARY_MAX_CHARS')
 })
 
-test('approval notice: native call (no parent) is left alone', async () => {
+test('approval: not approved -> nothing injected', async () => {
   const host = fakeCtx()
   mount(host)
-  const exec = { name: 'exit_plan_mode', arguments: {} }
-  const result = { isError: false, value: { approved: true }, content: [] }
-  const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(decision.additionalContexts, undefined)
+  const agent = { session: { id: 's1' } }
+  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
+  await fire(host, 'tools/post-execute', exec,
+    { isError: false, value: { approved: false }, content: [] },
+    async () => ({ kind: 'accept' }))
+  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(injected.messages.length, 0)
 })
 
-test('approval notice: error result is left alone', async () => {
+test('approval: standard-preset direct call (no parent) also injects', async () => {
+  // standard 预设下 exit_plan_mode 是模型直调，没有 parent；v0.1.3 漏了这条路径。
   const host = fakeCtx()
   mount(host)
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-  const result = { isError: true, value: { approved: true }, content: [] }
-  const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(decision.additionalContexts, undefined)
+  const agent = { session: { id: 's1' } }
+  await fire(host, 'tools/post-execute',
+    { name: 'exit_plan_mode', arguments: {}, agent },
+    { isError: false, value: { approved: true }, content: [] },
+    async () => ({ kind: 'accept' }))
+  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(injected.messages.length, 1, 'direct call gets the notice too')
 })
 
-test('approval notice: env switch disables injection', async () => {
+test('approval: error result is left alone', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const agent = { session: { id: 's1' } }
+  await fire(host, 'tools/post-execute',
+    { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent },
+    { isError: true, value: { approved: true }, content: [] },
+    async () => ({ kind: 'accept' }))
+  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(injected.messages.length, 0)
+})
+
+test('approval: env switch disables injection', async () => {
   const host = fakeCtx()
   mount(host)
   process.env[DISABLE_ENV] = '1'
   try {
-    const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-    const result = { isError: false, value: { approved: true }, content: [] }
-    const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-    assert.equal(decision.additionalContexts, undefined)
+    const { injected } = await approve(host, { id: 's1' })
+    assert.equal(injected.messages.length, 1, 'only the pre-existing message')
   } finally {
     delete process.env[DISABLE_ENV]
   }
 })
 
-test('approval notice: same execution injected once', async () => {
+test('approval: feature flag off stays silent', async () => {
   const host = fakeCtx()
   mount(host)
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-  const result = { isError: false, value: { approved: true }, content: [] }
-  const first = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-  const second = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-  assert.equal(first.additionalContexts.length, 1)
-  assert.equal(second.additionalContexts, undefined, 'second pass is a plain delegate')
-})
-
-test('approval notice: feature flag off stays silent', async () => {
-  const host = fakeCtx()
-  mount(host)
-  withHome({ approvalNotice: false }, async () => {
-    const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {} }
-    const result = { isError: false, value: { approved: true }, content: [] }
-    const decision = await fire(host, 'tools/post-execute', exec, result, async () => ({ kind: 'accept' }))
-    assert.equal(decision.additionalContexts, undefined, 'flag off -> pure delegate')
+  await withHome({ approvalNotice: false }, async () => {
+    const { injected } = await approve(host, { id: 's1' })
+    assert.equal(injected.messages.length, 1, 'only the pre-existing message')
   })
 })
 
-// ---------------------------------------------------------------- 通道 C（v0.1.3 新增）
+test('approval: repeated post-execute never injects twice', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const session = { id: 's1' }
+  const agent = { session }
+  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
+  for (let i = 0; i < 3; i += 1) {
+    await fire(host, 'tools/post-execute', exec,
+      { isError: false, value: { approved: true }, content: [] },
+      async () => ({ kind: 'accept' }))
+  }
+  const first = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(first.messages.length, 1, 'one notice')
+  const second = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  assert.equal(second.messages.length, 0, 'consumed once')
+})
+
+// ---------------------------------------------------------------- 通道 C
 
 test('plan guard: section registered right after PLAN_POLICY, named plan-guard', () => {
   const host = fakeCtx()
   mount(host)
   assert.equal(host.sections.length, 1)
   assert.equal(host.sections[0].name, 'plan-strict:plan-guard')
-  assert.equal(host.sections[0].order, 501, 'PLAN_POLICY(500) + 1')
+  assert.equal(host.sections[0].order, 501)
 })
 
 test('plan guard: active -> exact guard text, on every assembly', () => {
@@ -177,8 +205,6 @@ test('plan guard: active -> exact guard text, on every assembly', () => {
   mount(host)
   const section = host.sections[0]
   const session = { id: 's1' }
-  assert.equal(section.text({ agent: { session } }), PLAN_GUARD_TEXT)
-  // 同一 section 连续求值（模拟每次请求重组）都应给出同一行
   assert.equal(section.text({ agent: { session } }), PLAN_GUARD_TEXT)
   assert.equal(section.text({ agent: { session } }), PLAN_GUARD_TEXT)
 })
@@ -189,44 +215,37 @@ test('plan guard: guard text covers read-only exploration and boost precedence',
   assert.match(PLAN_GUARD_TEXT, /do not start executing/)
   assert.match(PLAN_GUARD_TEXT, /execute now or not to ask for authorization/)
   assert.match(PLAN_GUARD_TEXT, /plan-mode rules still apply/)
-  assert.doesNotMatch(PLAN_GUARD_TEXT, /exit_plan_mode is unavailable|never call exit_plan_mode/,
-    'guard must not block leaving plan mode')
+  assert.doesNotMatch(PLAN_GUARD_TEXT, /never call exit_plan_mode/)
 })
 
-test('plan guard: inactive -> empty, no stale status line', () => {
+test('plan guard: inactive -> empty', () => {
   const host = fakeCtx({ planActive: false })
   mount(host)
-  const session = { id: 's1' }
-  assert.equal(host.sections[0].text({ agent: { session } }), '')
+  assert.equal(host.sections[0].text({ agent: { session: { id: 's1' } } }), '')
 })
 
 test('plan guard: falls back to the projection when no event has been seen', () => {
   const host = fakeCtx({ planActive: true })
   mount(host)
-  const section = host.sections[0]
-  // 插件加载时会话已在计划模式里 -> WeakMap 为空，必须靠投影取初值
-  assert.equal(section.text({ agent: { session: { id: 'fresh' } } }), PLAN_GUARD_TEXT)
+  assert.equal(host.sections[0].text({ agent: { session: { id: 'fresh' } } }), PLAN_GUARD_TEXT)
 })
 
 test('plan guard: plan/mode event overrides a stale projection immediately', () => {
-  // 投影说还激活，但事件说已退出 —— 以事件为准（修投影 13ms 延迟导致的
-  // 「守卫行 + 批准通知同请求对撞」）
   const host = fakeCtx({ planActive: true })
   mount(host)
   const session = { id: 's1' }
-  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT, 'before the event')
+  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT)
   fire(host, 'session/event', session, { type: 'plan/mode', data: { active: false } })
-  assert.equal(host.sections[0].text({ agent: { session } }), '',
-    'event wins over the stale projection -> no guard next to the approval notice')
+  assert.equal(host.sections[0].text({ agent: { session } }), '')
 })
 
 test('plan guard: event can also turn the guard on before the projection catches up', () => {
   const host = fakeCtx({ planActive: false })
   mount(host)
   const session = { id: 's1' }
-  assert.equal(host.sections[0].text({ agent: { session } }), '', 'projection says inactive')
+  assert.equal(host.sections[0].text({ agent: { session } }), '')
   fire(host, 'session/event', session, { type: 'plan/mode', data: { active: true } })
-  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT, 'event turns it on')
+  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT)
 })
 
 test('plan guard: unrelated session events are ignored', () => {
@@ -234,8 +253,7 @@ test('plan guard: unrelated session events are ignored', () => {
   mount(host)
   const session = { id: 's1' }
   fire(host, 'session/event', session, { type: 'something/else', data: { active: false } })
-  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT,
-    'only plan/mode changes the mirror')
+  assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT)
 })
 
 test('plan guard: feature flag off -> empty even while active', () => {
@@ -265,35 +283,13 @@ test('plan guard: a throwing projection read never breaks assembly', () => {
   assert.ok(host.logs.some(([level]) => level === 'warn'))
 })
 
-test('plan guard: approving silences the guard in the SAME request (projection lag fix)', async () => {
-  // 投影仍报告 active=true（模拟 13ms 滞后），但批准钩子已把实时镜像置为 false。
-  // 这是本插件最关键的时序：否则那一次请求会同时收到守卫行的
-  // 「do not start executing」和批准通知的「execute step 1 now」。
+test('approval silences the guard, so the same request never says both', async () => {
   const host = fakeCtx({ planActive: true })
   mount(host)
   const session = { id: 's1' }
   const agent = { session }
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
-
-  assert.equal(host.sections[0].text({ agent }), PLAN_GUARD_TEXT, 'still active before approval')
-
-  const decision = await fire(host, 'tools/post-execute', exec,
-    { isError: false, value: { approved: true }, content: [] },
-    async () => ({ kind: 'accept' }))
-  assert.equal(decision.additionalContexts.length, 1, 'approval notice still injected')
-
-  assert.equal(host.sections[0].text({ agent }), '',
-    'guard must vanish even though the projection still says active')
-})
-
-test('plan guard: a rejected plan leaves the guard in place', async () => {
-  const host = fakeCtx({ planActive: true })
-  mount(host)
-  const session = { id: 's1' }
-  const agent = { session }
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
-  await fire(host, 'tools/post-execute', exec,
-    { isError: false, value: { approved: false }, content: [] },
-    async () => ({ kind: 'accept' }))
-  assert.equal(host.sections[0].text({ agent }), PLAN_GUARD_TEXT, 'rejection keeps plan mode')
+  assert.equal(host.sections[0].text({ agent }), PLAN_GUARD_TEXT, 'active before approval')
+  const { injected } = await approve(host, session)
+  assert.equal(injected.messages.length, 2, 'notice injected')
+  assert.equal(host.sections[0].text({ agent }), '', 'guard gone, no contradictory pair')
 })

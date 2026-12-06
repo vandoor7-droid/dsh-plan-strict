@@ -1,9 +1,10 @@
 {
   "name": "dsh-plan-strict",
-  "version": "0.1.3",
+  "version": "0.1.4",
   "description": "Single-patch switch for dsh-purge #63 (OFFICIAL_PLAN_MODE_NEUTRAL) plus a host-side approval notice: exit_plan_mode returning approved=true reaches the model even under the PTC preset. Requires dsh-purge-community as prerequisite.",
   "type": "module",
   "main": "lib/index.js",
+  "types": "types.d.ts",
   "exports": {
     ".": "./lib/index.js",
     "./client": "./client.js"

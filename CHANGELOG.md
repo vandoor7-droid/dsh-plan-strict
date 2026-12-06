@@ -1,3 +1,48 @@
+# 0.1.4
+
+## 变更：批准通知渲染为可折叠「上下文注入」行
+
+v0.1.3 用 `source: { kind: 'user' }`，通知在 UI 里是一个用户气泡。v0.1.4 改成宿主原生的上下文注入折叠行，与官方 7 个 notice 生产者（`plan-mode` / `model-selection` / `tool-goal` / `tool-jobs` / `subagent-settled` / `action-cards` / `repeat-tool-reminder`）同构：
+
+```js
+source: { kind: 'plugin:plan-strict', form: 'notice', summary: 'Plan approved — plan mode exited' }
+```
+
+折叠态显示标题「上下文注入」+ producer `plugin:plan-strict` + summary，展开才是通知全文。
+
+### 投递路径：post-execute 标记 + pre-step 注入
+
+v0.1.3 在 `tools/post-execute` 里用 `mergeDecision` 把通知塞进 `additionalContexts`。v0.1.4 改成两段式（dsh-prime-memory@0.31.0 的做法）：
+
+| 阶段 | 动作 |
+|---|---|
+| `tools/post-execute` | 只标记「刚批准」并熄掉守卫行，不改 decision |
+| `agent/pre-step` | 下一次组装请求时 prepend 通知 |
+
+走 `decision.messages` 而不是 `agent.inject()` / `followup()` 是刻意的：宿主按「是否被 inbox next-turn claim」决定呈现（`message.ts:108-111,144-157`）——进 claim 的渲染成 `turn-trigger`，不进 claim 的才是 `context` 折叠行。
+
+### 修复：standard 预设下通知完全不工作
+
+`isNestedExitCall` 原先要求 `exec.parent !== undefined`，只认 PTC 下的嵌套子调用。standard 预设下 `exit_plan_mode` 是模型直调、无 parent，通知**一次都不会触发**。v0.1.4 放宽为两种路径都算真实批准。
+
+### 口径统一：summary 截断
+
+`boundSummary` 与宿主 `boundContextSummary`（`dsh-llm/src/message.ts:129-133`）逐字同算法（120 字上限，超出保留前 119 字 + 省略号）。刻意不 import 宿主包——`approval-notice.js` 是零依赖纯函数模块，零依赖才能在无宿主的单测里直接跑。
+
+### 类型层登记
+
+新增 `types.d.ts`，用 declaration merging 登记 `MessageSourceMap['plugin:plan-strict']`。会话格式 v4 的 `MessageSourceMap` 是封闭联合，各生产者须在自己模块里登记自有 kind，否则 `createUserMessage({ source })` 在类型层报 TS2345。运行期不受影响。
+
+### 验证
+
+lab2（`D:\dsh-lab2`，profile `psv`）端到端实测：
+
+- 数据层：请求内 `notice=true`、批准后 `guard=false`（投影滞后缺陷已修）、落盘 `source.kind='plugin:plan-strict'`
+- UI：DOM 实证 `data-chat-flow-kind="context"`、标题「上下文注入」、`data-context-source="plugin:plan-strict"`、`data-context-summary="Plan approved — plan mode exited"`
+- 测试 54/54
+
+标准模式下该行是 Turn 过程成员（`data-turn-process-hidden="true"`），已完成 Turn 折叠时随过程组一起收起，展开即见；轨迹视图直接可见。
+
 # 0.1.3
 
 ## 删除：退出态状态行（通道 B）
