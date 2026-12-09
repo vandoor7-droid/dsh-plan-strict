@@ -74,6 +74,9 @@ node scripts/plan-strict.mjs soft     # → 破甲软化
 
 ## 开发
 
+发布流程（npm 首发 / Trusted Publisher / tag 自动发布 / 回滚）：[docs/npm-release.md](docs/npm-release.md)
+
+
 ```sh
 node --test tests/            # 14 项单测
 node .scripts.../lab-verify   # scripts/lab-verify.mjs：对 lab 宿主树的可复跑验收
