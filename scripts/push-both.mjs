@@ -25,6 +25,35 @@ function git(args) {
   }).trim()
 }
 
+/** 同步 sleep（不引额外依赖）。 */
+function sleepSync(ms) {
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
+}
+
+/**
+ * 网络类 git 命令的重试包装。
+ *
+ * 2026-12-09 实测：github.com:443 会间歇性不可达（单次 ls-remote 21s 后失败），
+ * 一次抖动就能把整条同步流程崩掉——推送部分明明全部成功，尾部核对却抛异常。
+ * 这里对 ls-remote / push / fetch 统一重试 3 次（递增退避），抖动能被吸收，
+ * 真断网才会最终失败并如实报错。
+ */
+function gitWithRetry(args, attempts = 3, delayMs = 1500) {
+  let lastError
+  for (let i = 1; i <= attempts; i += 1) {
+    try {
+      return git(args)
+    } catch (error) {
+      lastError = error
+      if (i < attempts) {
+        console.log('  retry ' + i + '/' + (attempts - 1) + ' after ' + (delayMs * i) + 'ms: git ' + args.slice(0, 2).join(' '))
+        sleepSync(delayMs * i)
+      }
+    }
+  }
+  throw lastError
+}
+
 function step(label, args) {
   const line = 'git ' + args.join(' ')
   if (dryRun) {
@@ -33,7 +62,7 @@ function step(label, args) {
   }
   process.stdout.write(label + ': ' + line + ' ... ')
   try {
-    git(args)
+    gitWithRetry(args)
     console.log('ok')
   } catch (error) {
     console.log('FAILED')
@@ -62,7 +91,7 @@ for (const name of [SOURCE, MIRROR]) {
 function remoteAlreadyHasContent(remote, branch) {
   let rows
   try {
-    rows = git(['ls-remote', remote, 'refs/heads/' + branch]).split(/\r?\n/).filter(Boolean)
+    rows = gitWithRetry(['ls-remote', remote, 'refs/heads/' + branch]).split(/\r?\n/).filter(Boolean)
   } catch {
     // 探测失败就当作「需要推送」，让随后的 push 报出真正的网络错误，而不是在这里崩溃
     return false
@@ -88,7 +117,7 @@ if (!tagsOnly) {
  * 远端已有的 tag 名单（只取 tag 对象本身的 SHA，忽略 `^{}` 剥离行）。
  */
 function remoteTagShas(remote) {
-  const rows = git(['ls-remote', '--tags', remote]).split(/\r?\n/).filter(Boolean)
+  const rows = gitWithRetry(['ls-remote', '--tags', remote]).split(/\r?\n/).filter(Boolean)
   const map = new Map()
   for (const row of rows) {
     const [sha, ref] = row.split(/\s+/)
@@ -159,7 +188,7 @@ if (dryRun) {
  */
 function treeOfRef(remote, ref, tmpRef) {
   try {
-    git(['fetch', '--no-tags', '--force', remote, ref + ':' + tmpRef])
+    gitWithRetry(['fetch', '--no-tags', '--force', remote, ref + ':' + tmpRef])
     return git(['rev-parse', tmpRef + '^{tree}'])
   } catch {
     return undefined
@@ -170,8 +199,8 @@ function treeOfRef(remote, ref, tmpRef) {
 
 /** 两侧同名 ref 必须指向同一内容；SHA 相同直接通过，不同则比 tree。 */
 function compare(pattern, label) {
-  const src = git(['ls-remote', SOURCE, pattern]).split(/\r?\n/).filter(Boolean)
-  const dst = git(['ls-remote', MIRROR, pattern]).split(/\r?\n/).filter(Boolean)
+  const src = gitWithRetry(['ls-remote', SOURCE, pattern]).split(/\r?\n/).filter(Boolean)
+  const dst = gitWithRetry(['ls-remote', MIRROR, pattern]).split(/\r?\n/).filter(Boolean)
   // `git ls-remote --tags` 对附注 tag 会额外返回 `<sha> refs/tags/x^{}` 剥离行。
   // 那不是独立 ref，也 fetch 不成 ref（treeOfRef 必然拿不到 tree），
   // 若参与比对就会把两侧一致的 tag 误报成 CONTENT MISMATCH（2026-12-09 实测 v0.1.3）。
