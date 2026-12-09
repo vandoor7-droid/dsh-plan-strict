@@ -1,3 +1,14 @@
+# 0.1.5
+
+## 变更：上架 npm + GitHub Actions 零密钥自动发布
+
+- 补齐 npm 发布元数据（`repository` / `homepage` / `bugs` / `author` / `keywords`）
+- 加 `publishConfig`（registry 钉死 `registry.npmjs.org`，避免本机全局 npmmirror 只读镜像拦截 `npm publish`）
+- **修缺陷**：`types` 字段声明 `types.d.ts` 但该文件此前不在 `files` 清单 → 包里缺类型声明；现已随包发布
+- **精简包体**：npm 包只带 CLI `scripts/plan-strict.mjs`；仓库内部工具 `lab-verify.mjs`（验收入口）与 `push-both.mjs`（双远端推送）不再入包
+- 新增 `.github/workflows/release.yml`：推 `v*` tag → npm Trusted Publishing（OIDC、零密钥）发布 + 建 GitHub Release。流水线自带：版本↔tag 一致性断言、`npm test` 全量闸门、打包清单体检（必备文件在/内部工具不在）、OIDC 可用性预检、**幂等闸门**（该版本已发布则跳过发布，不制造红叉）、dist-tag 滞后宽容核验（18×10s 超时但版本已在则放行）、Release 幂等创建
+- 仓库 `.gitignore` 追加 `.npmrc`（防凭据误提交）
+
 # 0.1.4
 
 ## 变更：批准通知渲染为可折叠「上下文注入」行

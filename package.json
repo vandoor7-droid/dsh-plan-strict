@@ -1,6 +1,6 @@
 {
   "name": "dsh-plan-strict",
-  "version": "0.1.4",
+  "version": "0.1.5",
   "description": "Single-patch switch for dsh-purge #63 (OFFICIAL_PLAN_MODE_NEUTRAL) plus a host-side approval notice: exit_plan_mode returning approved=true reaches the model even under the PTC preset. Requires dsh-purge-community as prerequisite.",
   "type": "module",
   "main": "lib/index.js",
@@ -10,6 +10,23 @@
     "./client": "./client.js"
   },
   "license": "MIT",
+  "author": {
+    "name": "vandoor7-droid",
+    "url": "https://github.com/vandoor7-droid"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/vandoor7-droid/dsh-plan-strict.git"
+  },
+  "homepage": "https://github.com/vandoor7-droid/dsh-plan-strict#readme",
+  "bugs": {
+    "url": "https://github.com/vandoor7-droid/dsh-plan-strict/issues"
+  },
+  "keywords": ["dsh", "deepseek-harness", "plugin", "plan-mode", "dsh-purge", "cordis"],
+  "publishConfig": {
+    "registry": "https://registry.npmjs.org",
+    "access": "public"
+  },
   "engines": {
     "node": ">=20"
   },
@@ -19,7 +36,8 @@
   "files": [
     "lib",
     "client.js",
-    "scripts",
+    "scripts/plan-strict.mjs",
+    "types.d.ts",
     "docs/settings.png",
     "docs/settings-0.1.2.png",
     "cordis.patch.yml",

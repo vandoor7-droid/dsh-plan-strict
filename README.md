@@ -20,13 +20,29 @@ dsh-purge 的补丁开关只有组级粒度（`permissionPatches`）与 opt-in�
 
 - dsh-purge-community 已安装且 #63 已应用（未破甲时本插件完全惰性，面板置灰显示诊断原因）
 
-## 安装（DSH 插件管理器）
+## 安装
 
-插件 → 添加插件 → 填仓库地址：
+DSH 插件管理器 → 添加插件 → 填任一来源（三者等价：同一份 `package.json` 的 `dsh` 声明，加载路径相同）：
+
+**1. npm 包名（推荐）**
+
+```
+dsh-plan-strict
+```
+
+或用命令行：`npm i dsh-plan-strict`
+
+**2. GitHub 仓库地址**
 
 ```
 https://github.com/vandoor7-droid/dsh-plan-strict
 ```
+
+**3. 本地目录或 tgz 包**
+
+填完后重启宿主。首次安装后插件完全惰性，直到 dsh-purge 的 #63 已应用（见「前置依赖」）。
+
+npm 包页：<https://www.npmjs.com/package/dsh-plan-strict>
 
 ## 使用
 

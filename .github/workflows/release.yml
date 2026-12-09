@@ -1,0 +1,153 @@
+# 自动发布：npm Trusted Publishing（OIDC，零密钥）+ GitHub Release
+#
+# 骨架照 D:\项目\mineru-mcp 与 D:\项目\dsh-model-switch 的 release.yml（均已验证可用），
+# 差异只在发布闸门：本项目是纯 Node 插件，闸门跑 npm test 与打包清单体检。
+#
+# 触发：推 v* tag 即发布；workflow_dispatch 只演练闸门、绝不发布。
+#
+# ⚠️ 三件前置（缺一不可）：
+#   1. 仓库在 GitHub（vandoor7-droid/dsh-plan-strict，public）—— Trusted Publisher 只认 CI 平台身份；
+#   2. npmjs.com 该包 Settings → Trusted Publisher 配：
+#        GitHub Actions / vandoor7-droid / dsh-plan-strict / release.yml / Environment 留空
+#      ⚠️ 必须勾选允许直接 "npm publish"（默认只允许 staged publish，不勾则本工作流发不出去）；
+#   3. 不存任何 NPM_TOKEN —— 全程 OIDC，仓库与 secrets 里都不该出现 registry 令牌。
+#
+# 版本号必须与 tag 对齐：tag vX.Y.Z ↔ package.json version。
+
+name: release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+
+permissions:
+  # 建 GitHub Release 需要写权限：2026-12-08 在 mineru-mcp 实测，contents: read 时
+  # 「创建 GitHub Release」一步 403（Resource not accessible by integration）；
+  # GITHUB_TOKEN 权限由工作流级声明决定，job 内无法提权。
+  contents: write
+  id-token: write # npm 用它换取一次性的发布凭据
+
+concurrency:
+  group: release-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: actions/setup-node@v5
+        with:
+          node-version: "24"
+          registry-url: https://registry.npmjs.org
+
+      # Trusted Publishing 要求 npm >= 11.5.1；钉住 11.x，避免 runner 镜像升到 12 后
+      # 悄悄改变发布行为。
+      - name: 安装支持 Trusted Publishing 的 npm
+        run: |
+          npm install --global "npm@^11.5.1"
+          npm --version
+
+      - name: 版本与 tag 一致性断言
+        run: |
+          set -euo pipefail
+          pkg="$(node -p "require('./package.json').version")"
+          echo "package.json=$pkg ref=${GITHUB_REF_TYPE}:${GITHUB_REF_NAME}"
+          if [ "${GITHUB_REF_TYPE}" = "tag" ] && [ "${GITHUB_REF_NAME}" != "v${pkg}" ]; then
+            echo "::error::tag ${GITHUB_REF_NAME} 与 package.json 版本 ${pkg} 不匹配"
+            exit 1
+          fi
+
+      - name: 发布闸门（全量测试）
+        run: npm test
+
+      - name: 发布闸门（打包清单体检）
+        run: |
+          set -euo pipefail
+          npm pack --dry-run 2>&1 | tee /tmp/pack.txt
+          echo "--- 必须入包 ---"
+          for f in lib/index.js client.js cordis.patch.yml types.d.ts; do
+            grep -q "$f" /tmp/pack.txt || { echo "::error::包里缺少 $f"; exit 1; }
+          done
+          echo "--- 不该入包（仓库内部工具）---"
+          for f in scripts/lab-verify.mjs scripts/push-both.mjs; do
+            if grep -q "$f" /tmp/pack.txt; then echo "::error::$f 是内部工具，不该进 npm 包"; exit 1; fi
+          done
+
+      # 授权缺失时在这里快速失败：否则 OIDC 换不到凭据，npm 会抛出更难懂的错误。
+      - name: 确认 OIDC 授权可用
+        run: |
+          set -euo pipefail
+          if [ -z "${ACTIONS_ID_TOKEN_REQUEST_URL}" ]; then
+            echo "::error::没有 OIDC 请求地址 —— 检查本 job 的 id-token: write"
+            exit 1
+          fi
+          status="$(curl -sS -o /tmp/oidc.json -w "%{http_code}" \
+            -H "Authorization: bearer ${ACTIONS_ID_TOKEN_REQUEST_TOKEN}" \
+            "${ACTIONS_ID_TOKEN_REQUEST_URL}&audience=npm:registry.npmjs.org")"
+          if [ "${status}" != "200" ]; then
+            echo "::error::OIDC 取令牌失败 HTTP ${status}"
+            cat /tmp/oidc.json
+            exit 1
+          fi
+          node -e 'const j = require("/tmp/oidc.json"); if (typeof j.value !== "string" || j.value.split(".").length !== 3) { console.error("OIDC 载荷异常"); process.exit(1) } console.log(`OIDC token issued (${j.value.length} chars)`)'
+
+      # 幂等闸门：手动首发（或重跑工作流）后版本已在 registry 上时，跳过发布，
+      # 不制造红色运行，同时避免版本冲突失败。
+      - name: 该版本是否已发布（幂等闸门）
+        id: existing
+        run: |
+          set -euo pipefail
+          pkg="$(node -p "require('./package.json').version")"
+          name="$(node -p "require('./package.json').name")"
+          if npm view "${name}@${pkg}" version --registry https://registry.npmjs.org --prefer-online >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+            echo "${name}@${pkg} 已存在于 registry，跳过发布"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: 发布到 npm（OIDC，无密钥）
+        if: github.ref_type == 'tag' && steps.existing.outputs.exists != 'true'
+        run: npm publish --access public
+
+      # CDN/dist-tag 滞后：发布写入成功后 dist-tag 可能 60s 以上仍指向旧版本，
+      # 严格判定会把已发布的 run 标红。等 3 分钟；超时但该版本确已存在 → warning 后放行。
+      - name: 发布后核验（registry 与本版本一致）
+        if: github.ref_type == 'tag'
+        run: |
+          set -euo pipefail
+          pkg="$(node -p "require('./package.json').version")"
+          name="$(node -p "require('./package.json').name")"
+          reg=https://registry.npmjs.org
+          for i in $(seq 1 18); do
+            latest="$(npm view "$name" version --registry "$reg" --prefer-online 2>/dev/null || true)"
+            echo "try ${i}: latest=${latest} expect=${pkg}"
+            if [ "${latest}" = "${pkg}" ]; then echo "✅ dist-tag latest 已指向 ${pkg}"; exit 0; fi
+            sleep 10
+          done
+          exists="$(npm view "$name@$pkg" version --registry "$reg" --prefer-online 2>/dev/null || true)"
+          if [ "${exists}" = "${pkg}" ]; then
+            echo "::warning::${pkg} 已在 registry 上，但 dist-tag latest 仍为 ${latest}（传播滞后）"
+            exit 0
+          fi
+          echo "::error::registry 上找不到 ${pkg}，发布未生效"
+          exit 1
+
+      - name: 创建 GitHub Release
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          if gh release view "${GITHUB_REF_NAME}" --repo "${GITHUB_REPOSITORY}" >/dev/null 2>&1; then
+            echo "Release ${GITHUB_REF_NAME} 已存在，跳过创建"
+            exit 0
+          fi
+          gh release create "${GITHUB_REF_NAME}" \
+            --repo "${GITHUB_REPOSITORY}" \
+            --title "${GITHUB_REF_NAME}" \
+            --generate-notes
