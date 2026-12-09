@@ -84,8 +84,64 @@ if (!tagsOnly) {
   if (dryRun || !remoteAlreadyHasContent(SOURCE, BRANCH)) step('push branch ' + BRANCH, ['push', SOURCE, BRANCH])
   if (dryRun || !remoteAlreadyHasContent(MIRROR, BRANCH)) step('mirror branch ' + BRANCH, ['push', MIRROR, BRANCH])
 }
-step('push tags', ['push', SOURCE, '--tags'])
-step('mirror tags', ['push', MIRROR, '--tags'])
+/**
+ * 远端已有的 tag 名单（只取 tag 对象本身的 SHA，忽略 `^{}` 剥离行）。
+ */
+function remoteTagShas(remote) {
+  const rows = git(['ls-remote', '--tags', remote]).split(/\r?\n/).filter(Boolean)
+  const map = new Map()
+  for (const row of rows) {
+    const [sha, ref] = row.split(/\s+/)
+    const name = ref.slice('refs/tags/'.length)
+    if (name.endsWith('^{}')) continue
+    map.set(name, sha)
+  }
+  return map
+}
+
+/**
+ * 逐个 tag 推送，而不是 `git push --tags`。
+ *
+ * `--tags` 会把本地所有 tag 一起推：只要远端已存在**任何一个**同名 tag（哪怕内容一模一样），
+ * 整条命令就以 `! [rejected] ... (already exists)` 失败，把「本次发版推新 tag」也一起拖死。
+ * 2026-12-09 实际踩到：v0.1.3 远端已存在，推 main 成功后 tags 步骤整体失败。
+ * 现在改为：远端没有 → 推；远端已有且同 SHA 或同 tree → 跳过；内容不同 → 报冲突，不自动强推
+ * （覆盖已发布 tag 的风险远大于收益，交人工裁决）。
+ */
+function pushTags(remote, label) {
+  const local = git(['tag', '--list']).split(/\r?\n/).filter(Boolean)
+  const remoteTags = remoteTagShas(remote)
+  const conflicts = []
+  let pushed = 0
+  let skipped = 0
+  for (const tag of local) {
+    const remoteSha = remoteTags.get(tag)
+    if (remoteSha === undefined) {
+      step(label + ' ' + tag, ['push', remote, 'refs/tags/' + tag])
+      pushed += 1
+      continue
+    }
+    const localSha = git(['rev-parse', 'refs/tags/' + tag])
+    if (localSha === remoteSha) { skipped += 1; continue }
+    const localTree = git(['rev-parse', 'refs/tags/' + tag + '^{tree}'])
+    const remoteTree = treeOfRef(remote, 'refs/tags/' + tag, 'refs/pushvfy/tag-' + remote)
+    if (localTree === remoteTree) {
+      console.log('  ' + label + ' ' + tag + ': same tree ' + localTree.slice(0, 10) + '… already present — skip')
+      skipped += 1
+      continue
+    }
+    console.log('  ' + label + ' ' + tag + ': CONTENT MISMATCH (local ' + localTree.slice(0, 10) + ' vs remote ' + String(remoteTree ?? '?').slice(0, 10) + ') — not force-pushing')
+    conflicts.push(tag)
+  }
+  console.log(label + ': ' + (conflicts.length === 0
+    ? 'ok (' + pushed + ' pushed, ' + skipped + ' already present)'
+    : 'CONFLICT on ' + conflicts.join(', ') + ' (resolve manually)'))
+  return { pushed, skipped, conflicts }
+}
+
+const srcTags = pushTags(SOURCE, 'push tags')
+const mirTags = pushTags(MIRROR, 'mirror tags')
+if (!dryRun && (srcTags.conflicts.length > 0 || mirTags.conflicts.length > 0)) process.exitCode = 3
 
 if (dryRun) {
   console.log('dry run done')
@@ -116,9 +172,14 @@ function treeOfRef(remote, ref, tmpRef) {
 function compare(pattern, label) {
   const src = git(['ls-remote', SOURCE, pattern]).split(/\r?\n/).filter(Boolean)
   const dst = git(['ls-remote', MIRROR, pattern]).split(/\r?\n/).filter(Boolean)
+  // `git ls-remote --tags` 对附注 tag 会额外返回 `<sha> refs/tags/x^{}` 剥离行。
+  // 那不是独立 ref，也 fetch 不成 ref（treeOfRef 必然拿不到 tree），
+  // 若参与比对就会把两侧一致的 tag 误报成 CONTENT MISMATCH（2026-12-09 实测 v0.1.3）。
+  // tag 对象本身已按 tree 比过，剥离行直接丢弃。
   const normalize = (rows) => rows
     .map((row) => row.split(/\s+/))
-    .map(([hash, ref]) => ref + '=' + hash)
+    .filter(([, ref]) => !ref.endsWith('^{}'))
+    .map(([, ref, hash]) => ref + '=' + hash)
     .sort()
   const a = normalize(src)
   const b = normalize(dst)
