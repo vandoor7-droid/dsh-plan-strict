@@ -1,3 +1,16 @@
+# 0.1.6
+
+## 变更：README 同步进包 + 发布链路文档化
+
+- npm 包内 README 更新：安装段以 npm 包名为首选来源（三条等价来源并列），并链接发布 Runbook
+- `docs/npm-release.md`：npm 首发 / Trusted Publisher 配置 / tag 自动发布 / 失败处置 / 回滚 / 验收清单
+
+### 仓库工具修复（`scripts/push-both.mjs`，不进 npm 包）
+
+- `git push --tags` 改为逐 tag 判定：远端任一同名 tag 已存在不再拖死整次同步
+- 丢弃 `ls-remote` 的 `^{}` 剥离行（那行 fetch 不成 ref，必产生 CONTENT MISMATCH 误报）
+- 网络命令重试 3 次（递增退避）；取不到远端 tree 只记 `unverified`，不再误判内容分叉
+
 # 0.1.5
 
 ## 变更：上架 npm + GitHub Actions 零密钥自动发布

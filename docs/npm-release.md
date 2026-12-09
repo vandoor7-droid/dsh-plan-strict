@@ -102,3 +102,15 @@ node scripts/push-both.mjs --tags-only
 - [ ] Actions run 绿色（首次 OIDC 发布时看 `OIDC token issued` 日志）
 - [ ] GitHub Release 存在且 notes 正常
 - [ ] 双远端 `refs/heads/main` 与 `refs/tags/vX.Y.Z^{}` 的 **tree 一致**
+
+## 8. 已验证记录（2026-12-09）
+
+| 项 | 证据 |
+|---|---|
+| 首发 0.1.5 | shasum `d2d33babfafdae42abafda7a34f5c84d04fddb33`，19 文件 / 253394 bytes，`latest` 指向 0.1.5 |
+| tag 触发路径 | run `48312110218`（v0.1.5）：版本断言/测试/打包体检/OIDC 预检/幂等闸门/registry 核验/Release 全 success；`npm publish` 按幂等闸门 **skipped**（该版本已存在） |
+| 手动触发路径 | run `48312609869`（workflow_dispatch on main）：闸门全 success；`publish` / `registry 核验` / `Release` 三步 **skipped**（ref 非 tag） |
+| 从 registry 安装 | 干净目录 `npm i dsh-plan-strict@0.1.5` → 必需文件 0 缺失、内部脚本 0 泄漏 |
+
+> 经 GitHub API 创建 tag ref 时，tag 对象 SHA 与本地 `git tag` 不同（两侧 `^{}` 仍指向同一 commit）；
+> 用 tree/`^{}` 判定内容一致，不要只比 tag 对象 SHA。
