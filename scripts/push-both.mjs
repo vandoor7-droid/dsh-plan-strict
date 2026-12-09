@@ -143,6 +143,7 @@ function pushTags(remote, label) {
   const conflicts = []
   let pushed = 0
   let skipped = 0
+  let unverified = 0
   for (const tag of local) {
     const remoteSha = remoteTags.get(tag)
     if (remoteSha === undefined) {
@@ -154,6 +155,12 @@ function pushTags(remote, label) {
     if (localSha === remoteSha) { skipped += 1; continue }
     const localTree = git(['rev-parse', 'refs/tags/' + tag + '^{tree}'])
     const remoteTree = treeOfRef(remote, 'refs/tags/' + tag, 'refs/pushvfy/tag-' + remote)
+    // 取不到远端 tree 只说明网络没通，不能据此判定内容不同（否则 GitHub 443 抖动会误报冲突）
+    if (remoteTree === undefined) {
+      console.log('  ' + label + ' ' + tag + ': cannot verify remote tree (network) — left for next sync')
+      unverified += 1
+      continue
+    }
     if (localTree === remoteTree) {
       console.log('  ' + label + ' ' + tag + ': same tree ' + localTree.slice(0, 10) + '… already present — skip')
       skipped += 1
@@ -163,9 +170,9 @@ function pushTags(remote, label) {
     conflicts.push(tag)
   }
   console.log(label + ': ' + (conflicts.length === 0
-    ? 'ok (' + pushed + ' pushed, ' + skipped + ' already present)'
+    ? 'ok (' + pushed + ' pushed, ' + skipped + ' already present' + (unverified > 0 ? ', ' + unverified + ' unverified' : '') + ')'
     : 'CONFLICT on ' + conflicts.join(', ') + ' (resolve manually)'))
-  return { pushed, skipped, conflicts }
+  return { pushed, skipped, unverified, conflicts }
 }
 
 const srcTags = pushTags(SOURCE, 'push tags')
@@ -238,6 +245,10 @@ function compare(pattern, label) {
     // 指向 tag 对象的 ^ 行等无法直接 fetch 成 tree 的，跳过 tree 比对但仍算不同
     const treeA = treeOfRef(SOURCE, refA, 'refs/pushvfy/src')
     const treeB = treeOfRef(MIRROR, refA, 'refs/pushvfy/dst')
+    if (treeA === undefined || treeB === undefined) {
+      console.log('  ' + refA + ': unverified (network) — cannot compare trees')
+      continue
+    }
     if (treeA !== undefined && treeA === treeB) {
       console.log('  ' + refA + ': same tree ' + treeA.slice(0, 10) + '… (different commit SHAs, content identical)')
     } else {
