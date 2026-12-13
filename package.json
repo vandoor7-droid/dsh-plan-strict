@@ -1,6 +1,6 @@
 {
   "name": "dsh-plan-strict",
-  "version": "0.1.6",
+  "version": "0.1.7",
   "description": "Single-patch switch for dsh-purge #63 (OFFICIAL_PLAN_MODE_NEUTRAL) plus a host-side approval notice: exit_plan_mode returning approved=true reaches the model even under the PTC preset. Requires dsh-purge-community as prerequisite.",
   "type": "module",
   "main": "lib/index.js",
@@ -56,11 +56,9 @@
     "client": {
       "platform": "web",
       "inject": [
-        "@deepseek-ai/dsh-client-runtime",
         "@deepseek-ai/dsh-client-locale",
         "@deepseek-ai/dsh-client-ui-slots",
-        "@deepseek-ai/dsh-client-ui-settings",
-        "@deepseek-ai/dsh-client-ui-sidebar-right"
+        "@deepseek-ai/dsh-client-ui-settings"
       ]
     }
   }

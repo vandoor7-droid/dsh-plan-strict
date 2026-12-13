@@ -1,3 +1,16 @@
+# 0.1.7
+
+## 变更：兼容 DSH 0.3.0-rc.1
+
+- **`dsh.client.inject` 清理**：删掉 `@deepseek-ai/dsh-client-runtime`（该包在 0.3.0-rc.1 已不存在；加载器对不存在的 inject 项静默跳过，所以此前不报错、只是陈旧）与 `@deepseek-ai/dsh-client-ui-sidebar-right`（0.1.1 面板迁到设置页后不再使用）
+- **官方基线刷新**：`lib/snapshots.js` 的 `BASELINE_SHA256` 从 0.2.2-rc.5 的 `.dshpurge.bak` 哈希改为 **DSH 0.3.0-rc.1 官方 npm tarball** 的整文件哈希；注释写明「基线 = 官方原文，不等于已装文件」（#43 等其它 purge 补丁会改同一文件）
+- **权威来源引用更新**：快照权威来源从 dsh-purge-community 1.7.20 改为 1.7.30（2026-12-12 逐字核对 #63 三条替换一致），`lib/snapshots.js` 与 `AGENTS.md` 同步
+- `PAIRS` **未改**：三条锚点在 0.3.0-rc.1 官方四个目标文件里各命中 1 次，strict 写入/还原不会触发 `anchor_mismatch`。0.3.0-rc.1 对 plan-mode 段的唯一措辞改动落在 `dsh-base/cordis.patch.yml` 的 `those tools remain listed only to keep the request shape stable` → `those tools remain listed to keep the tool catalog unchanged`，不在任何锚点内
+
+### 新增测试
+
+- `tests/client-inject.spec.mjs`：断言 `dsh.client.inject` 不含已移除的包、每个包在运行中的 DSH 安装里真实存在（定位不到宿主时跳过，CI 不红）、`BASELINE_SHA256` 格式合法
+
 # 0.1.6
 
 ## 变更：README 同步进包 + 发布链路文档化
