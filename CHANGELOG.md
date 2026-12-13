@@ -1,3 +1,20 @@
+# 0.1.9
+
+## 变更：批准通知文案精简
+
+批准 `exit_plan_mode` 后注入对话的通知正文改为：
+
+> Plan approved: exit_plan_mode returned approved=true and plan mode has exited. Execute the plan you just presented.
+
+**语义变化**：移除旧文案结尾的两条禁令（`Do not submit the plan again` / `do not ask for approval again`），只保留「执行刚呈现的计划」。模型因此可能在执行前重复提交计划或再次请求批准——这是本次取舍的预期结果，未做补偿性约束。
+
+- `lib/approval-notice.js`：`NOTICE_TEXT` 改为新文案；折叠态 summary `Plan approved — plan mode exited` 保持不变
+- `lib/hooks.js`：断言同一行为的注释措辞对齐（无逻辑改动）
+
+### 验证
+
+- 单测 65/65（新增 1 条文案防回归断言：精确匹配、以 Execute the plan 结尾、不含已移除的两条禁令）
+
 # 0.1.8
 
 ## 变更：漂移判定收紧——缺任何一对锚点都拒绝改写

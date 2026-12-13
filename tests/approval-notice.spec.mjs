@@ -92,6 +92,21 @@ test('noticeDisabled: only the exact switch value disables it', () => {
   assert.equal(noticeDisabled(null), false)
 })
 
+// ---------------------------------------------------------------- notice wording
+
+test('NOTICE_TEXT: 0.1.9 文案（已批准 + 执行刚呈现的计划）', () => {
+  assert.equal(
+    NOTICE_TEXT,
+    'Plan approved: exit_plan_mode returned approved=true and plan mode has exited. '
+      + 'Execute the plan you just presented.',
+  )
+  assert.ok(NOTICE_TEXT.endsWith('Execute the plan you just presented.'), '以执行计划结尾')
+  // 0.1.9 明确移除的两条禁令，防止回退时被重新带回
+  assert.ok(!NOTICE_TEXT.includes('Do not submit the plan again'), '不再禁止重复提交计划')
+  assert.ok(!NOTICE_TEXT.includes('do not ask for approval again'), '不再禁止再次请求批准')
+  assert.ok(!NOTICE_TEXT.includes('Execute step 1'), '不再是 step 1 措辞')
+})
+
 // ---------------------------------------------------------------- summary clamp
 
 test('boundSummary clamp: 与宿主 boundContextSummary 同算法', async () => {
