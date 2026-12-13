@@ -14,7 +14,7 @@ dsh-purge 的补丁开关只有组级粒度（`permissionPatches`）与 opt-in�
 - **soft**：恢复 dsh-purge #63 的软化文本
 - **自愈**：期望态持久化于 `$DSH_HOME/dsh-plan-strict/state.json`；purge 点「应用」重打 #63 后，宿主重启时自动纠正回期望态——apply 循环终结
 - 切换后需重启 DSH（plan-mode 文本在插件实例构造时固化）；旧会话同样走新文本
-- 锚点不匹配（mixed/unknown）一律拒绝写入，绝不盲改
+- 锚点不匹配一律拒绝写入，绝不盲改：三对锚点缺任何一对（含宿主升级只改写其中一句的漂移）、mixed/unknown 都报 `anchor_mismatch`，文件零改动（v0.1.8 起）
 
 ## 前置依赖
 
@@ -67,10 +67,10 @@ node scripts/plan-strict.mjs soft     # → 破甲软化
 | V1 前置惰性 | PASS | lab 实测：纯净宿主（#63 未打）→ 组件惰性 + CLI 拒绝 |
 | V2 逐字节恢复 | PASS | lab 实测：CLI strict → 四文件与官方基线逐字节一致 |
 | V4 apply 自愈 | PASS×2 | 单测 + lab 实测（宿主内）：soft×4 + 期望 strict → 重启 → strict×4 |
-| V6 视觉复检 | PASS | 无头浏览器：侧栏入口/面板渲染/开关交互/状态实时刷新；vision 复检布局无乱码 |
+| V6 视觉复检 | PASS | v0.1.8 lab 无头 Edge：设置→计划模式分区渲染正常，strict↔soft 切换文案与 4 文件逐项实时刷新，console 零插件错误 |
 | V7 CLI 等效 | PASS | lab 验证全程走 CLI |
-| V3 行为级 | 待桌面实机 | 字节级 + 源码加载机制双证据已锁定（PlanModeController 构造时固化 section）；最终行为验证随桌面安装做 |
-| V5 漂移拒绝 | PASS | 单测：unknown/mixed → anchor_mismatch 文件零改动 |
+| V3 行为级 | PASS | v0.1.8 lab（DSH 0.3.0-rc.1 + mock LLM 捕获真实请求）：同一旧会话 strict→soft→strict 往返，新注入的 plan:policy 章节各含对应锚点，历史消息保留 |
+| V5 漂移拒绝 | PASS | 单测 7 条：unknown/mixed/单句漂移/无操作分支 → anchor_mismatch 文件零改动；v0.1.8 起单句漂移不再被放行 |
 
 ## 开发
 
@@ -138,4 +138,3 @@ v0.1.2 曾注册 `plan-strict:status`，在「曾进入计划模式 + 当前已�
 1. **`tools/post-execute` 是 scope-filtered 事件**（按 `exec.agent` 分发）。插件类必须声明 `static inject = ['tools', ...]`，否则监听器挂在拿不到该 scope 的 fiber 上，**一次都不会被调用**。
 2. **`source.kind: 'plugin'` 在 0.2.2-rc.5 上不可用**——append 失败会让整条后序流程断掉（表现是「批准之后再也没有下一次请求」）。改用宿主确定的 `{ kind: 'user' }`。较新的 alpha 线才有插件来源扩展。
 3. **`run_code` 默认 120s 预算会把「等人工审核」的调用一起掐死**（lab 里表现为 `ask_user_question was aborted before the user answered` + 父调用 timeout）。调用 `exit_plan_mode` 的程序要显式传 `timeoutMs`。
-

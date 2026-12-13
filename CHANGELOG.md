@@ -1,3 +1,20 @@
+# 0.1.8
+
+## 变更：漂移判定收紧——缺任何一对锚点都拒绝改写
+
+**行为变更。** 0.1.7 及以前，`surgery()` 只在「三对锚点全不在」（unknown）或「官方与软化并存」（mixed）时拒绝；若宿主升级只改写了三句中的一句，剩下两对仍会让文件被判为 strict/soft，手术照常改写那两句并**报成功**，漂移的那句原样留下——看起来恢复了严格，实际没有。
+
+- `lib/strict-core.js`：新增 `isComplete(state, key)`（每一对锚点在指定一侧都至少命中一次）；`surgery()` 要求文件当前所处那一侧三对齐全，否则返回 `{ ok: false, reason: "anchor_mismatch", incomplete: true }`，文件不动。改写后同样校验目标侧完整性
+- `lib/heal.js`：`selfHeal()` 返回值新增 `refused` 数组，收集被拒绝的文件（含「已是期望态但缺锚点」的情况），便于发现漂移；`healed` 语义不变，跳过分支也带 `refused: []`
+- 用 `>= 1` 而非 `=== 1` 判完整：同一句在宿主文件里出现多次仍属合法，不误拒
+
+### 验证
+
+- 新增单测 7 条（单句官方漂移 / 单句软化漂移 / 无操作分支 / 完整往返回归 / 重复句不误拒 / self-heal 记 refused / 返回值形状）
+- lab（DSH 0.3.0-rc.1）：V5 四种漂移形态全部拒绝且文件未变；`lab-verify.mjs` 8/8；V7 CLI 往返逐字节一致
+- V3 行为级在 lab 完成（此前标「待桌面实机」）：本地 mock LLM 捕获宿主真实请求，同一旧会话 strict→soft→strict 往返，新注入的 plan:policy 章节各含对应锚点。机制确认：计划模式文本以 `role: "system"` 的**章节更新消息**形式进入 messages（`The following replaces the earlier instructions from plan:policy.`），而非顶层 `system` 字段；历史 system 消息保留，与 v0.2.2-rc.5 起的宿主事件模型一致
+- V6 无头 Edge 复检：设置 →「计划模式」分区正常渲染；strict↔soft 切换后「期望态/磁盘态」与 4 个目标文件逐项实时刷新；磁盘哈希回到官方基线；console 无插件相关错误
+
 # 0.1.7
 
 ## 变更：兼容 DSH 0.3.0-rc.1
