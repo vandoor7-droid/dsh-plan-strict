@@ -1,7 +1,7 @@
 # AGENTS.md — dsh-plan-strict 操作说明
 
 - 本插件只做一件事：dsh-purge #63 的 strict/soft 可逆切换（4 目标 × 3 句）。
-- 快照权威来源：dsh-purge-community 1.7.30 的补丁表（2026-12-12 与 1.7.20 逐字核对一致）；官方基线锚定 DSH 0.3.0-rc.1 的官方 npm tarball（哈希在 lib/snapshots.js）。基线是官方原文，不等于已装文件（#43 等其它补丁会改同一文件）。DSH 升级导致锚点漂移时组件拒绝写入并报 anchor_mismatch——先更新快照再操作。
+- 快照权威来源：dsh-purge-community 1.8.15 的补丁表（2026-12-19 与 1.7.30/1.7.20 逐字核对一致）；官方基线锚定 DSH 0.3.0-rc.4 的官方 npm tarball（哈希在 lib/snapshots.js）。基线是官方原文，不等于已装文件（#43 等其它补丁会改同一文件）。DSH 升级导致锚点漂移时组件拒绝写入并报 anchor_mismatch——先更新快照再操作。
 - 語義：purge 面板的补丁计数会把 #63 显示为未应用/pending（56/57），属预期。
 - 生效：切换后必须重启 DSH；旧会话同样走新文本（插件实例为进程级）。
 - 自愈：state.json 是期望态真源；宿主启动时 selfHeal 对齐磁盘。

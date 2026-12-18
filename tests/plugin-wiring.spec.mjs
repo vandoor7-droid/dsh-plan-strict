@@ -271,6 +271,31 @@ test('plan guard: missing projection service or agent stays silent', () => {
   assert.equal(host.sections[0].text({}), '')
 })
 
+test('plan guard: prefers getProjections over deprecated snapshot (DSH 0.3.0-rc.4)', () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host)
+  let snapshotCalls = 0
+  host.ctx.get = (name) => {
+    if (name !== 'sessionProjections') return undefined
+    return {
+      getProjections: () => ({ asOfSeq: 0, values: { plan: { active: true } } }),
+      snapshot: () => { snapshotCalls += 1; return { asOfSeq: 0, values: { plan: { active: false } } } },
+    }
+  }
+  assert.equal(host.sections[0].text({ agent: { session: { id: 's1' } } }), PLAN_GUARD_TEXT)
+  assert.equal(snapshotCalls, 0, 'deprecated snapshot() is not called when getProjections exists')
+})
+
+test('plan guard: falls back to snapshot when getProjections is absent (old hosts)', () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host)
+  host.ctx.get = (name) => {
+    if (name !== 'sessionProjections') return undefined
+    return { snapshot: () => ({ asOfSeq: 0, values: { plan: { active: true } } }) }
+  }
+  assert.equal(host.sections[0].text({ agent: { session: { id: 's1' } } }), PLAN_GUARD_TEXT)
+})
+
 test('plan guard: a throwing projection read never breaks assembly', () => {
   const host = fakeCtx({ planActive: true })
   mount(host)

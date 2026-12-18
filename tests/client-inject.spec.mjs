@@ -40,6 +40,13 @@ test("dsh.client.inject 每个包在运行中的 DSH 安装里存在", (t) => {
   }
 });
 
+test("BASELINE_SHA256 的 dsh-base 基线为 DSH 0.3.0-rc.4 官方 tarball 哈希", () => {
+  assert.equal(
+    BASELINE_SHA256["dsh-base/cordis.patch.yml"],
+    "846FDEE7E4847B661D906FDD6FC08C0D267BDADE2826DA06679A91C91AD7E3FB",
+  );
+});
+
 test("BASELINE_SHA256 每项都是 64 位大写十六进制", () => {
   const entries = Object.entries(BASELINE_SHA256);
   assert.ok(entries.length > 0, "BASELINE_SHA256 为空");

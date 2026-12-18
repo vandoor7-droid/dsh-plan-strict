@@ -71,6 +71,7 @@ node scripts/plan-strict.mjs soft     # → 破甲软化
 | V7 CLI 等效 | PASS | lab 验证全程走 CLI |
 | V3 行为级 | PASS | v0.1.8 lab（DSH 0.3.0-rc.1 + mock LLM 捕获真实请求）：同一旧会话 strict→soft→strict 往返，新注入的 plan:policy 章节各含对应锚点，历史消息保留 |
 | V5 漂移拒绝 | PASS | 单测 7 条：unknown/mixed/单句漂移/无操作分支 → anchor_mismatch 文件零改动；v0.1.8 起单句漂移不再被放行 |
+| 兼容复核 0.1.10 | PASS | DSH 0.3.0-rc.4 官方 tarball + dsh-purge-community 1.8.15：#63 三对锚点逐字未变（PAIRS 未改），仅 dsh-base 整文件基线哈希随 rc.4 更新；sessionProjections.snapshot → getProjections 适配（旧宿主回落）；lab（rc.4）8/8 |
 
 ## 开发
 

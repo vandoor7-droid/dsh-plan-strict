@@ -1,5 +1,25 @@
-# 0.1.9
+# 0.1.10
 
+## 兼容与内容检查：DSH 0.3.0-rc.4 + dsh-purge-community 1.8.15
+
+### 内容检查（官方原文未改，PAIRS 不动）
+
+- rc.4 官方 tarball 的 `dsh-base/cordis.patch.yml` 整文件 SHA 由 rc.1 `FE32D482…` 变为 `846FDEE7…`；逐行 diff 只有一处 subagent 注释（两行合成一行 `# See packages/subagent/tool-subagent/README.md.`），plan-mode 段逐字未变。
+- 三个 preset 官方哈希与 rc.1 相同（`79BEAC32…` / `C218F397…` / `43CDB2F6…`）；四个 rc.4 官方目标文件三对锚点各命中 1 次。
+- 破甲 1.8.15 的 #63 `OFFICIAL_PLAN_MODE_NEUTRAL` 三条 official/soft 替换与仓库 `PAIRS` 逐字一致；markers 与目标文件列表未变；无其它补丁触及 plan-mode 文本。
+- `lib/snapshots.js`：`BASELINE_SHA256` 的 `dsh-base/cordis.patch.yml` 更新为 rc.4 官方哈希；注释中的权威来源改为 1.8.15 / rc.4。`PAIRS` 未改。
+
+### 兼容适配
+
+- DSH 0.3.0-rc.4 中 `sessionProjections.snapshot()` 标记 `@deprecated`（仍可用，内部转调 `getProjections`）。`lib/hooks.js` 的守卫行投影读取改为优先 `getProjections(session, ['plan'])`，旧宿主（无该方法）回落 `snapshot`，返回形状不变。
+- rc.4 其余依赖面复核仍存在且形状兼容：`PLAN_POLICY: 500`、`getSectionOrder`、`systemPrompt.section`、`sessionProjections`（`plan` 投影）、`tools/post-execute`、`agent/pre-step`、`session/event`、`plan/mode`、`connection.fetch.register`、`webServer.register`、客户端 `settings.section` 槽位、`__ModuleLoader__`；`dsh.client.inject` 三个包均存在。
+
+### 验证
+
+- 单测 68/68（新增：`getProjections` 优先 / 缺失回落 `snapshot` / rc.4 基线哈希锁定）
+- lab（DSH 0.3.0-rc.4）`lab-verify.mjs` 8/8
+
+# 0.1.9
 ## 变更：批准通知文案精简
 
 批准 `exit_plan_mode` 后注入对话的通知正文改为：
