@@ -51,6 +51,17 @@ test('endpoints: features / setFeature validate payloads', async () => {
   const applied = await rpc('setFeature', { features: { planGuard: true } })
   assert.equal(applied.ok, true)
   assert.deepEqual(calls.at(-1), ['features', { planGuard: true }])
+  const reminder = await rpc('setFeature', { features: { planReminder: false } })
+  assert.equal(reminder.ok, true, 'planReminder is an accepted key')
+  assert.deepEqual(calls.at(-1), ['features', { planReminder: false }])
+  assert.equal((await rpc('setFeature', { planGate: true })).ok, false, 'planGate is never accepted')
+})
+
+test('features: absent implementation returns all three defaults on', async () => {
+  const rpc = planStrictRpc({ status: () => ({}), set: () => ({ ok: true }) })
+  const result = await rpc('features', {})
+  assert.equal(result.ok, true)
+  assert.deepEqual(result.value, { approvalNotice: true, planGuard: true, planReminder: true })
 })
 
 test('setFeature: absent implementation fails soft with unsupported', async () => {

@@ -7,8 +7,9 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { installApprovalInjection, installApprovalNotice, installPlanGuard, PLAN_GUARD_TEXT } from '../lib/hooks.js'
+import { installApprovalInjection, installApprovalNotice, installPlanGuard, installPlanReminder, PLAN_GUARD_TEXT } from '../lib/hooks.js'
 import { NOTICE_TEXT, DISABLE_ENV } from '../lib/approval-notice.js'
+import { PLAN_REMINDER_TEXT } from '../lib/plan-reminder.js'
 
 /** 最小 ctx：记录监听器，模拟 cordis 的 on/inject/get/logger。 */
 function fakeCtx({ planActive = false, hasProjections = true } = {}) {
@@ -26,7 +27,9 @@ function fakeCtx({ planActive = false, hasProjections = true } = {}) {
     },
     on(event, handler, opts) {
       if (!listeners.has(event)) listeners.set(event, [])
-      listeners.get(event).push({ handler, opts })
+      // cordis prepend:true unshift——数组顺序即瀑布从外到内的执行顺序。
+      if (opts && opts.prepend) listeners.get(event).unshift({ handler, opts })
+      else listeners.get(event).push({ handler, opts })
     },
     inject(names, fn) {
       const services = {}
@@ -49,13 +52,28 @@ function fakeCtx({ planActive = false, hasProjections = true } = {}) {
   return { ctx, listeners, sections, logs }
 }
 
-function mount(host) {
+function mount(host, options = {}) {
   installApprovalNotice(host.ctx)
   installApprovalInjection(host.ctx)
   installPlanGuard(host.ctx)
+  installPlanReminder(host.ctx, options.reminder)
   return host.ctx
 }
 
+/** 瀑布执行：数组顺序 = 外层到内层；最后一个 next 是调用方给的基线。 */
+async function fireWaterfall(host, event, payload, base) {
+  const entries = host.listeners.get(event) ?? []
+  assert.ok(entries.length > 0, `no listener for ${event}`)
+  let next = async () => base
+  for (let i = entries.length - 1; i >= 0; i -= 1) {
+    const handler = entries[i].handler
+    const downstream = next
+    next = async () => handler(payload, downstream)
+  }
+  return next()
+}
+
+/** 兼容旧签名：单监听事件（tools/post-execute、session/event）直接跑。 */
 function fire(host, event, ...args) {
   const entries = host.listeners.get(event) ?? []
   assert.ok(entries.length > 0, `no listener for ${event}`)
@@ -68,13 +86,22 @@ function withHome(features, fn) {
   process.env.DSH_HOME = home
   fs.mkdirSync(path.join(home, 'dsh-plan-strict'), { recursive: true })
   fs.writeFileSync(path.join(home, 'dsh-plan-strict', 'state.json'), JSON.stringify({ features }), 'utf8')
-  try {
-    return fn()
-  } finally {
+  const restore = () => {
     if (previous === undefined) delete process.env.DSH_HOME
     else process.env.DSH_HOME = previous
     fs.rmSync(home, { recursive: true, force: true })
   }
+  let result
+  try {
+    result = fn()
+  } catch (error) {
+    restore()
+    throw error
+  }
+  // 异步回调：等它真正完成后再还原 DSH_HOME，否则 await 期间 flag 已被恢复。
+  if (result !== null && typeof result === 'object' && typeof result.then === 'function') return result.finally(restore)
+  restore()
+  return result
 }
 
 /** 跑一次批准：post-execute 标记，然后 pre-step 取注入结果。 */
@@ -84,8 +111,8 @@ async function approve(host, session) {
   const decision = await fire(host, 'tools/post-execute', exec,
     { isError: false, value: { approved: true }, content: [] },
     async () => ({ kind: 'accept' }))
-  const injected = await fire(host, 'agent/pre-step', { agent },
-    async () => ({ kind: 'enter', messages: [{ id: 'existing' }] }))
+  const injected = await fireWaterfall(host, 'agent/pre-step', { agent },
+    { kind: 'enter', messages: [{ id: 'existing' }] })
   return { decision, injected }
 }
 
@@ -123,7 +150,7 @@ test('approval: not approved -> nothing injected', async () => {
   await fire(host, 'tools/post-execute', exec,
     { isError: false, value: { approved: false }, content: [] },
     async () => ({ kind: 'accept' }))
-  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
   assert.equal(injected.messages.length, 0)
 })
 
@@ -136,7 +163,7 @@ test('approval: standard-preset direct call (no parent) also injects', async () 
     { name: 'exit_plan_mode', arguments: {}, agent },
     { isError: false, value: { approved: true }, content: [] },
     async () => ({ kind: 'accept' }))
-  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
   assert.equal(injected.messages.length, 1, 'direct call gets the notice too')
 })
 
@@ -148,7 +175,7 @@ test('approval: error result is left alone', async () => {
     { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent },
     { isError: true, value: { approved: true }, content: [] },
     async () => ({ kind: 'accept' }))
-  const injected = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
   assert.equal(injected.messages.length, 0)
 })
 
@@ -184,9 +211,9 @@ test('approval: repeated post-execute never injects twice', async () => {
       { isError: false, value: { approved: true }, content: [] },
       async () => ({ kind: 'accept' }))
   }
-  const first = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  const first = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
   assert.equal(first.messages.length, 1, 'one notice')
-  const second = await fire(host, 'agent/pre-step', { agent }, async () => ({ kind: 'enter', messages: [] }))
+  const second = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
   assert.equal(second.messages.length, 0, 'consumed once')
 })
 
@@ -209,12 +236,20 @@ test('plan guard: active -> exact guard text, on every assembly', () => {
   assert.equal(section.text({ agent: { session } }), PLAN_GUARD_TEXT)
 })
 
-test('plan guard: guard text covers read-only exploration and boost precedence', () => {
-  assert.match(PLAN_GUARD_TEXT, /Plan mode is active for this session/)
-  assert.match(PLAN_GUARD_TEXT, /explore and plan only/)
-  assert.match(PLAN_GUARD_TEXT, /do not start executing/)
+test('plan guard: guard text covers live state, read-only scope, boost precedence and conversational-agreement boundary', () => {
+  assert.match(PLAN_GUARD_TEXT, /Plan mode is ACTIVE for this session/)
+  assert.match(PLAN_GUARD_TEXT, /generated live from the host's plan-mode state on each request/)
+  assert.match(PLAN_GUARD_TEXT, /not a leftover from earlier turns/)
+  assert.match(PLAN_GUARD_TEXT, /explore read-only and plan only/)
+  assert.match(PLAN_GUARD_TEXT, /Do not edit or write files/)
+  assert.match(PLAN_GUARD_TEXT, /change configuration, run mutating commands or formatters, commit, or start implementing/)
+  assert.match(PLAN_GUARD_TEXT, /conversational agreement/)
+  assert.match(PLAN_GUARD_TEXT, /go ahead/)
+  assert.match(PLAN_GUARD_TEXT, /is not approval/)
+  assert.match(PLAN_GUARD_TEXT, /availability of editing tools is not permission/)
   assert.match(PLAN_GUARD_TEXT, /execute now or not to ask for authorization/)
   assert.match(PLAN_GUARD_TEXT, /plan-mode rules still apply/)
+  assert.match(PLAN_GUARD_TEXT, /stop and present the plan with exit_plan_mode instead/)
   assert.doesNotMatch(PLAN_GUARD_TEXT, /never call exit_plan_mode/)
 })
 
@@ -317,4 +352,243 @@ test('approval silences the guard, so the same request never says both', async (
   const { injected } = await approve(host, session)
   assert.equal(injected.messages.length, 2, 'notice injected')
   assert.equal(host.sections[0].text({ agent }), '', 'guard gone, no contradictory pair')
+})
+// ---------------------------------------------------------------- 动态提醒（0.1.11）
+
+/** 一步 pre-step：payload 携带 claimed 消息，base 是下游 decision。 */
+async function reminderStep(host, session, { turn = 1, stepNo = 1, claimed = [], base } = {}) {
+  return fireWaterfall(host, 'agent/pre-step',
+    { agent: { session }, turn, step: stepNo, messages: claimed },
+    base ?? { kind: 'enter', messages: [...claimed] })
+}
+
+function msg(id, kind, text) {
+  return { id, role: 'user', content: [{ type: 'text', text: text || '' }], source: { kind } }
+}
+
+function remindersOf(decision) {
+  return (decision.messages || []).filter((m) => m.source && m.source.kind === 'plugin:plan-strict' && m.source.form === 'snapshot')
+}
+
+test('reminder: immediate form follows the user message, before runtime/time snapshots', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  const out = await reminderStep(host, session, {
+    turn: 3, stepNo: 1,
+    claimed: [msg('m', 'plugin:memory'), msg('u', 'user', '按这个做'), msg('r', 'runtime-context'), msg('t', 'time-context')],
+  })
+  assert.equal(out.messages.length, 5, 'one reminder inserted')
+  const rem = out.messages[2]
+  assert.equal(rem.source.kind, 'plugin:plan-strict')
+  assert.equal(rem.role, 'user')
+  assert.equal(rem.content[0].text, '<system-reminder>\n' + PLAN_REMINDER_TEXT(3, 1) + '\n</system-reminder>')
+  assert.equal(out.messages[1].id, 'u', 'user message stays in place')
+  assert.equal(out.messages[3].id, 'r', 'runtime-context stays after the reminder')
+  assert.equal(out.messages[4].id, 't', 'time reminder stays last')
+})
+
+test('reminder: each claimed user message gets exactly one reminder, order preserved', async () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host, { reminder: { now: () => 0 } })
+  const session = { id: 's1' }
+  const out = await reminderStep(host, session, {
+    turn: 2, stepNo: 4,
+    claimed: [msg('u1', 'user'), msg('x', 'plugin:memory'), msg('u2', 'user')],
+  })
+  const ids = out.messages.map((m) => (m.source && m.source.kind === 'plugin:plan-strict' ? 'REM' : m.id))
+  assert.deepEqual(ids, ['u1', 'REM', 'x', 'u2', 'REM'])
+})
+
+test('reminder: no timed reminder on the same step as an immediate one, even past the threshold', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 500_000
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 1, claimed: [msg('u', 'user')] })
+  assert.equal(remindersOf(out).length, 1, 'exactly the immediate one')
+})
+
+test('reminder: timed first fires at 90s, not before', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  const before = await reminderStep(host, session, { turn: 1, stepNo: 2 })
+  assert.equal(remindersOf(before).length, 0, 'no timed reminder before 90s')
+  clock = 89_999
+  const still = await reminderStep(host, session, { turn: 1, stepNo: 3 })
+  assert.equal(remindersOf(still).length, 0, 'one ms short of 90s')
+  clock = 90_000
+  const due = await reminderStep(host, session, { turn: 1, stepNo: 4 })
+  assert.equal(remindersOf(due).length, 1, 'first timed reminder at exactly 90s')
+  const rem = remindersOf(due)[0]
+  assert.equal(rem.source.sections[0].text, PLAN_REMINDER_TEXT(1, 4), 'bound to this turn/step')
+  assert.equal(due.messages.at(-1).source.kind, 'plugin:plan-strict', 'appended at the end')
+})
+
+test('reminder: second timed at +180s, then unlimited further timed reminders', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  await reminderStep(host, session, { turn: 1, stepNo: 1 }) // t=0: initializes lastAt=0, timedCount=0
+  clock = 90_000
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 2 })).length, 1, 'first timed at 90s')
+  clock = 90_000 + 179_999
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 3 })).length, 0, 'not yet 180s')
+  clock = 90_000 + 180_000
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 4 })).length, 1, 'second timed at +180s')
+  let stepNo = 5
+  let at = 90_000 + 180_000
+  for (let i = 0; i < 3; i += 1) {
+    at += 180_000
+    clock = at
+    const out = await reminderStep(host, session, { turn: 1, stepNo: stepNo++ })
+    assert.equal(remindersOf(out).length, 1, 'timed reminder #' + (i + 3) + ' with no cap')
+  }
+})
+
+test('reminder: a long-lived single step overdue by several intervals injects only one and resets', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  await reminderStep(host, session, { turn: 1, stepNo: 1 }) // t=0 initialize
+  clock = 90_000 + 5 * 180_000
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 2 })
+  assert.equal(remindersOf(out).length, 1, 'only one catch-up reminder')
+  clock += 89_999
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 3 })).length, 0, 'timer restarted from the injection time')
+})
+
+test('reminder: a new user message resets the timer back to the 90s first-timed stage', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  clock = 90_000
+  await reminderStep(host, session, { turn: 1, stepNo: 2 })
+  clock = 270_000
+  await reminderStep(host, session, { turn: 1, stepNo: 3 })
+  clock = 300_000
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 4, claimed: [msg('u2', 'user')] })
+  assert.equal(remindersOf(out).length, 1, 'immediate reminder after the new message')
+  clock = 300_000 + 89_999
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 5 })).length, 0, '90s stage again')
+  clock = 300_000 + 90_000
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 6 })).length, 1, 'first timed at +90s after the reset')
+})
+
+test('reminder: a new turn without user input restarts at the 90s stage', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  clock = 90_000
+  await reminderStep(host, session, { turn: 1, stepNo: 2 })
+  clock = 270_000
+  await reminderStep(host, session, { turn: 1, stepNo: 3 })
+  clock = 280_000
+  await reminderStep(host, session, { turn: 2, stepNo: 1 })
+  clock = 280_000 + 89_999
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 2, stepNo: 2 })).length, 0)
+  clock = 280_000 + 90_000
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 2, stepNo: 3 })).length, 1, 'new turn -> first timed at 90s, not 180s')
+})
+
+test('reminder: inactive session never injects and drops its timer state', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  clock = 90_000
+  await reminderStep(host, session, { turn: 1, stepNo: 2 })
+  fire(host, 'session/event', session, { type: 'plan/mode', data: { active: false } })
+  clock = 90_000 + 10 * 180_000
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 3 })
+  assert.equal(remindersOf(out).length, 0, 'inactive -> silent')
+})
+
+test('reminder: feature flag off stops reminders while the guard keeps working', async () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host, { reminder: { now: () => 0 } })
+  await withHome({ planReminder: false }, async () => {
+    const session = { id: 's1' }
+    const out = await reminderStep(host, session, { turn: 1, stepNo: 1, claimed: [msg('u', 'user')] })
+    assert.equal(remindersOf(out).length, 0, 'reminder off -> no injection')
+    assert.equal(host.sections[0].text({ agent: { session } }), PLAN_GUARD_TEXT, 'guard unaffected')
+  })
+})
+
+test('reminder: reject decisions pass through untouched', async () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host, { reminder: { now: () => 0 } })
+  const session = { id: 's1' }
+  const out = await reminderStep(host, session, {
+    turn: 1, stepNo: 1, claimed: [msg('u', 'user')],
+    base: { kind: 'reject', reason: 'x' },
+  })
+  assert.equal(out.kind, 'reject')
+  assert.equal(out.messages, undefined)
+})
+
+test('reminder: missing agent or session never throws', async () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host, { reminder: { now: () => 0 } })
+  const out = await fireWaterfall(host, 'agent/pre-step', { turn: 1, step: 1, messages: [] }, { kind: 'enter', messages: [] })
+  assert.deepEqual(out, { kind: 'enter', messages: [] })
+})
+
+test('reminder: a throwing projection read warns and returns the original decision', async () => {
+  const host = fakeCtx({ planActive: true })
+  mount(host, { reminder: { now: () => 0 } })
+  host.ctx.get = (name) => {
+    if (name !== 'sessionProjections') return undefined
+    return { snapshot: () => { throw new Error('boom') } }
+  }
+  const session = { id: 's1' }
+  const base = { kind: 'enter', messages: [msg('u', 'user')] }
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 1, base })
+  assert.deepEqual(out, base, 'original decision on state-read failure')
+  assert.ok(host.logs.some(([level]) => level === 'warn'))
+})
+
+test('reminder: cold start drives off getProjections (rc.4) and snapshot (old hosts)', async () => {
+  for (const flavor of ['getProjections', 'snapshot']) {
+    const host = fakeCtx({ planActive: true })
+    mount(host, { reminder: { now: () => 0 } })
+    host.ctx.get = (name) => {
+      if (name !== 'sessionProjections') return undefined
+      return flavor === 'getProjections'
+        ? { getProjections: () => ({ values: { plan: { active: true } } }), snapshot: () => { throw new Error('must not be called') } }
+        : { snapshot: () => ({ values: { plan: { active: true } } }) }
+    }
+    const session = { id: 'fresh-' + flavor }
+    const out = await reminderStep(host, session, { turn: 1, stepNo: 1, claimed: [msg('u', 'user')] })
+    assert.equal(remindersOf(out).length, 1, flavor + ' cold start injects the immediate reminder')
+  }
+})
+
+test('reminder: approval silences the reminder from the next step on', async () => {
+  const host = fakeCtx({ planActive: true })
+  let clock = 0
+  mount(host, { reminder: { now: () => clock } })
+  const session = { id: 's1' }
+  await reminderStep(host, session, { turn: 1, stepNo: 1 }) // t=0 initialize
+  clock = 90_000
+  assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 2 })).length, 1, 'active: first timed at 90s')
+  // 批准：post-execute 只标记并把实时镜像置 false；下一步带着用户消息与通知一起走 pre-step。
+  const agent = { session }
+  await fire(host, 'tools/post-execute',
+    { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent },
+    { isError: false, value: { approved: true }, content: [] },
+    async () => ({ kind: 'accept' }))
+  clock = 90_000 + 10 * 180_000
+  const u2 = msg('u2', 'user')
+  const out = await reminderStep(host, session, { turn: 1, stepNo: 5, claimed: [u2], base: { kind: 'enter', messages: [u2] } })
+  assert.equal(remindersOf(out).length, 0, 'no plan reminder after approval')
+  assert.equal(out.messages.filter((m) => m.source && m.source.form === 'notice').length, 1, 'approval notice still delivered')
+  assert.equal(host.sections[0].text({ agent }), '', 'guard also silenced')
 })

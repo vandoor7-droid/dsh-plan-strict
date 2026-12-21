@@ -1,7 +1,7 @@
 {
   "name": "dsh-plan-strict",
-  "version": "0.1.10",
-  "description": "Single-patch switch for dsh-purge #63 (OFFICIAL_PLAN_MODE_NEUTRAL) plus a host-side approval notice: exit_plan_mode returning approved=true reaches the model even under the PTC preset. Requires dsh-purge-community as prerequisite.",
+  "version": "0.1.11",
+  "description": "Single-patch switch for dsh-purge #63 (OFFICIAL_PLAN_MODE_NEUTRAL) plus host-side plan-mode approval notice, live guard line and throttled dynamic reminders (after each user message; first timed at 90s then every 180s). Requires dsh-purge-community as prerequisite.",
   "type": "module",
   "main": "lib/index.js",
   "types": "types.d.ts",

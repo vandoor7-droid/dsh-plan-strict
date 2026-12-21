@@ -1,12 +1,14 @@
 # AGENTS.md — dsh-plan-strict 操作说明
 
-- 本插件只做一件事：dsh-purge #63 的 strict/soft 可逆切换（4 目标 × 3 句）。
+- 本插件的主干：dsh-purge #63 的 strict/soft 可逆切换（4 目标 × 3 句）；运行时另有宿主侧批准通知注入、计划模式守卫行、计划模式动态提醒（0.1.11 新增）。
 - 快照权威来源：dsh-purge-community 1.8.15 的补丁表（2026-12-19 与 1.7.30/1.7.20 逐字核对一致）；官方基线锚定 DSH 0.3.0-rc.4 的官方 npm tarball（哈希在 lib/snapshots.js）。基线是官方原文，不等于已装文件（#43 等其它补丁会改同一文件）。DSH 升级导致锚点漂移时组件拒绝写入并报 anchor_mismatch——先更新快照再操作。
 - 語義：purge 面板的补丁计数会把 #63 显示为未应用/pending（56/57），属预期。
 - 生效：切换后必须重启 DSH；旧会话同样走新文本（插件实例为进程级）。
 - 自愈：state.json 是期望态真源；宿主启动时 selfHeal 对齐磁盘。
 - 未破甲（purge 未装或 #63 未打）时插件完全惰性。
 - lab 验证（发版前置）：V1 前置依赖置灰 / V2 逐字节 / V3 旧会话 / V4 apply 自愈 / V5 漂移拒绝 / V6 无头浏览器视觉复检 / V7 CLI 等效。
+- 运行时开关（features，缺省全开、即时生效）：`approvalNotice` 批准通知注入 / `planGuard` 计划模式守卫行（system prompt，紧跟 PLAN_POLICY）/ `planReminder` 计划模式动态提醒。
+- 动态提醒（0.1.11，`lib/plan-reminder.js` + `hooks.js:installPlanReminder`）：只在 `agent/pre-step` 步间注入 `plugin:plan-strict` 的 `<system-reminder>`，无后台定时器、无硬拦截。A. 每条 `source.kind==='user'` 的用户消息被认领的那一步，紧跟在消息后插入一条（插件注入不触发）。B. 同一轮内无用户消息的后续步骤按墙钟节流：距上次提醒满 90 秒发第一条 timed，之后每 180 秒一条、不限次数；新轮重置为 90 秒，用户新消息即时提醒并重置；单次请求超时只在下一步补一条并重置。提醒与守卫共用 `resolvePlanActive`（livePlanMode 镜像优先、投影兜底），退出后不再新增但历史保留至压缩清理。
 
 ## 双远端同步规则（2026-12-05 固化）
 

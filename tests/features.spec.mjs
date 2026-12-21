@@ -29,23 +29,33 @@ function readState(home) {
   return JSON.parse(fs.readFileSync(path.join(home, 'dsh-plan-strict', 'state.json'), 'utf8'))
 }
 
-test('readFeatures: no state file -> both defaults on', () => {
+const ALL_ON = { approvalNotice: true, planGuard: true, planReminder: true }
+
+test('readFeatures: no state file -> three defaults on', () => {
+  assert.deepEqual(DEFAULT_FEATURES, ALL_ON)
   withHome(() => {
-    assert.deepEqual(readFeatures(), DEFAULT_FEATURES)
+    assert.deepEqual(readFeatures(), ALL_ON)
   })
 })
 
 test('readFeatures: legacy state without features -> defaults on', () => {
   withHome((home) => {
     writeState(home, { strict: true, updatedAt: '2026-12-04T00:00:00Z' })
-    assert.deepEqual(readFeatures(), { approvalNotice: true, planGuard: true })
+    assert.deepEqual(readFeatures(), ALL_ON)
   })
 })
 
 test('readFeatures: explicit false survives, missing key falls back to default', () => {
   withHome((home) => {
     writeState(home, { strict: false, features: { approvalNotice: false } })
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true, planReminder: true })
+  })
+})
+
+test('readFeatures: planReminder explicit false survives, other missing keys fall back', () => {
+  withHome((home) => {
+    writeState(home, { strict: true, features: { planReminder: false } })
+    assert.deepEqual(readFeatures(), { approvalNotice: true, planGuard: true, planReminder: false })
   })
 })
 
@@ -53,7 +63,7 @@ test('writeFeatures: patches one key and preserves strict/updatedAt', () => {
   withHome((home) => {
     writeState(home, { strict: true, updatedAt: '2026-12-04T00:00:00Z' })
     const next = writeFeatures({ planGuard: false })
-    assert.deepEqual(next, { approvalNotice: true, planGuard: false })
+    assert.deepEqual(next, { approvalNotice: true, planGuard: false, planReminder: true })
     const state = readState(home)
     assert.equal(state.strict, true, 'strict untouched')
     assert.equal(state.updatedAt, '2026-12-04T00:00:00Z', 'updatedAt untouched')
@@ -65,15 +75,26 @@ test('writeFeatures: two calls accumulate independently', () => {
   withHome((home) => {
     writeFeatures({ approvalNotice: false })
     const next = writeFeatures({ planGuard: false })
-    assert.deepEqual(next, { approvalNotice: false, planGuard: false })
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: false })
+    assert.deepEqual(next, { approvalNotice: false, planGuard: false, planReminder: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: false, planReminder: true })
+  })
+})
+
+test('writeFeatures: planReminder can be toggled off and back on without touching siblings', () => {
+  withHome((home) => {
+    writeState(home, { strict: true, features: { approvalNotice: false, planGuard: true, planReminder: true } })
+    const off = writeFeatures({ planReminder: false })
+    assert.deepEqual(off, { approvalNotice: false, planGuard: true, planReminder: false })
+    assert.equal(readState(home).strict, true)
+    const on = writeFeatures({ planReminder: true })
+    assert.deepEqual(on, { approvalNotice: false, planGuard: true, planReminder: true })
   })
 })
 
 test('writeFeatures: non-boolean values are ignored rather than coerced', () => {
   withHome((home) => {
-    writeFeatures({ approvalNotice: 'false', planGuard: 0 })
-    assert.deepEqual(readFeatures(), { approvalNotice: true, planGuard: true })
+    writeFeatures({ approvalNotice: 'false', planGuard: 0, planReminder: 'yes' })
+    assert.deepEqual(readFeatures(), ALL_ON)
   })
 })
 
@@ -81,8 +102,8 @@ test('readFeatures: tolerates a UTF-8 BOM written by external editors', () => {
   withHome((home) => {
     const dir = path.join(home, 'dsh-plan-strict')
     fs.mkdirSync(dir, { recursive: true })
-    const body = JSON.stringify({ strict: true, features: { approvalNotice: false, planGuard: true } })
+    const body = JSON.stringify({ strict: true, features: { approvalNotice: false, planGuard: true, planReminder: false } })
     fs.writeFileSync(path.join(dir, 'state.json'), '\uFEFF' + body, 'utf8')
-    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true })
+    assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true, planReminder: false })
   })
 })

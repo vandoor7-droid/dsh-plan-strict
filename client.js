@@ -38,6 +38,8 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     features: "运行时功能开关",
     featApproval: "批准通知注入",
     featGuard: "计划模式守卫（激活态）",
+    featReminder: "计划模式提醒（消息后 + 运行中）",
+    featReminderHint: "激活时每条用户消息后追加一条 <system-reminder>；运行中首条 90 秒、之后每 180 秒补发一条，不限次",
     featHint: "改动立即生效，无需重启（宿主每一步现读）",
     featFailed: "开关写入失败："
   };
@@ -67,6 +69,8 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     features: "Runtime features",
     featApproval: "Approval notice injection",
     featGuard: "Plan-mode guard (active only)",
+    featReminder: "Plan-mode reminder (after user messages + during long runs)",
+    featReminderHint: "While active: one <system-reminder> after each user message; during a long run the first timed reminder at 90s, then one every 180s, unlimited",
     featHint: "Takes effect immediately; no restart needed (read on every step)",
     featFailed: "Toggle write failed: "
   };
@@ -154,7 +158,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
         ),
         h("div", { style: card },
           h("div", { style: { fontWeight: 600 } }, tr("features")),
-          [["approvalNotice", "featApproval"], ["planGuard", "featGuard"]].map(([key, label]) => {
+          [["approvalNotice", "featApproval"], ["planGuard", "featGuard"], ["planReminder", "featReminder"]].map(([key, label]) => {
             const on = (st.features && st.features[key]) !== false
             return h("label", { key, style: { display: "flex", alignItems: "center", gap: 8, marginTop: 8, cursor: enabled ? "pointer" : "default", opacity: enabled ? 1 : 0.5 } },
               h("input", {
@@ -163,7 +167,8 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
                 disabled: !enabled || busy,
                 onChange: (event) => setFeature(key, event.target.checked)
               }),
-              h("span", null, tr(label))
+              h("span", null, tr(label)),
+              key === "planReminder" ? h("span", { style: { opacity: 0.55, fontSize: 12 } }, tr("featReminderHint")) : null
             )
           }),
           h("p", { style: { opacity: 0.55, margin: "6px 0 0", fontSize: 13 } }, tr("featHint"))

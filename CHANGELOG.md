@@ -1,3 +1,35 @@
+# 0.1.11
+
+## 计划模式动态提醒 + 守卫文案强化（不硬拦截）
+
+### 症状与取证（2026-12-21）
+
+- `session-b679da3c…`（standard）：计划模式 12-14T14:07:52Z → 12-20T15:19:35Z 激活。turn 147 前 system/message 仍含官方 plan 原文、官方 active 状态行和 `plan-strict:plan-guard` 守卫行，无 purge soft 标记；模型 step 1 把守卫推断为“静态遗留”，随后用 `run_code` 内 `fs.writeFileSync` 改写仓库（用户消息 11:22:10.295Z → 首个实际写盘调用 11:24:47.484Z，157.189s）。
+- `session-f4439a9a…`（ptc）：12-20T18:05:43Z → 12-21T03:22:25Z 激活。line 9258 的 system/message 同样三样齐全；turn 12 steps 1–7 推理未提 plan mode，用嵌套 `tools.write` 写出 `lib/reannounce.js`（用户消息 03:06:10.099Z → 03:17:06.019Z，655.920s），用户点破后才承认越界。
+- 结论：注入没有失效，失守路径是模型忽略 system prompt 的静态守卫、只看最新 `<system-reminder>`。因此增加两条动态提醒通道，但**不做工具硬拦截**。
+
+### 变更
+
+- 新增 `lib/plan-reminder.js`（纯函数）：
+  - 通道 A（消息后即时）：计划模式激活时，对本步 claimed 的每条 `source.kind === 'user'` 用户消息，紧随其后插入一条 `plugin:plan-strict` 的 `role:'user'` `<system-reminder>`（`form:'snapshot'` + `sections`）。`plugin:memory`/`time-context`/`runtime-context` 等注入不触发。
+  - 通道 B（运行中定时）：同一轮无新用户消息的步骤，墙钟距上次提醒满 90 秒发第一条 timed，之后每 180 秒一条，**不限次数**；新轮重置为 90 秒首条，用户新消息重置计时；单次长请求只在下一步补一条并重置。无后台定时器，只在 `agent/pre-step` 检查。
+- `lib/hooks.js`：抽出共享 `resolvePlanActive(ctx, session)`（`livePlanActive` 实时镜像优先，`getProjections` → `snapshot` 投影兜底），守卫行与提醒共用；新增 `installPlanReminder(ctx, { now })`，以 `{prepend:true}` 注册 `agent/pre-step`，先 `await next()` 再改 `decision.messages`，失败只 warn 不阻断。
+- `lib/hooks.js`：`PLAN_GUARD_TEXT` 改为强语义版本——明确“live、不是 earlier turns 的遗留”、批准只认 `exit_plan_mode approved=true`、用户口语同意与工具存在都不算许可、动手前改为提交计划，并保留 boost 优先级裁决。
+- 功能开关扩为三个：`approvalNotice` / `planGuard` / **`planReminder`**（默认全开、即时生效）。`lib/detect.js`、`lib/rpc-core.js`、`client.js` 设置页同步；设置页第三项显示「计划模式提醒（消息后 + 运行中）」。
+
+### 验证
+
+- 单测 103/103：新增 `tests/plan-reminder.spec.mjs`（文本/消息形状/用户消息定位/90s、180s 边界/无限次/重置/异常入参），扩展 `plugin-wiring`（真实安装器瀑布、即时位置、timed 节奏、退出、开关隔离、判态回落）、`features`/`rpc-core` 三键行为。
+- 文件级 lab（rc.4 目标，脚本默认 lab 路径）：`node scripts/lab-verify.mjs` → **ALL 8 PASS**（含 fixture soft、前置 installed soft=12、CLI strict 逐字节、自愈 4 文件、纯净惰性 + CLI 拒绝、清理零残留）。
+- rc.4 隔离 lab（DSH 0.3.0-rc.4 + 本地 virtual 网关 `127.0.0.1:4791`，**零真实额度**）：真实出站请求捕获在本机证据归档 `plan-strict-011/evidence/gateway-requests.jsonl` 与 `gateway-summary.jsonl`；`runtime-report.json` 逐项校验 **PASS**：
+  - 正式回合（session `session-3adf781d…`，turn 3，15s/步只读工具循环）在 t0+0.04s 的即时提醒紧跟用户消息之后；t0 之前 6 个步骤只有这 1 条即时提醒，没有每步重复。
+  - timed 在 step 7/19/31/43/55 首次出现，实测偏移 **90.434s / 271.263s / 452.081s / 632.809s / 813.526s**，相邻间隔 180.829/180.818/180.728/180.717s；5 条覆盖了「不限次数」，且每条都在请求消息末尾（index 40/66/92/117/142 均为当次 messages 末项）。
+  - 到 t+828s、843s 的后续步骤提醒集合不再增长（不按错过多发的保守语义，本长跑为常规步进）；本轮收尾文本后 `/plan off` 请求出现官方 `Plan mode is inactive` 与守卫段失效通知，历史 7 条提醒保留但无新增。
+  - `planReminder:false` 对照：再次进入计划模式的新回合请求无任何新提醒，但新守卫段仍在；恢复 `true` 后状态三键回到 `true/true/true`。
+- rc.4 无头 Edge 设置页（隔离 `home-ui2` + fake aiBase，不碰桌面 profile）：三个 checkbox `disabled=false` 且默认全勾选；实际点击 `planReminder` → checked=false、`/dsh-plan-strict/status.features.planReminder=false`；再点回 → true；截图 `plan-strict-011/evidence/settings-plan-reminder.png`，DOM/状态断言 `ui-report.json`。
+- 局限：以上运行时为虚拟端点回放，只验证插件在 rc.4 宿主的行为，不证明真实模型一定服从软提醒；不做工具硬拦截，违规仍由模型遵循与上游约束负责。
+- 未改动 `PAIRS` 与 `BASELINE_SHA256`（`lib/snapshots.js` 不在 diff）；strict-core / heal 既有测试保持通过。
+
 # 0.1.10
 
 ## 兼容与内容检查：DSH 0.3.0-rc.4 + dsh-purge-community 1.8.15
