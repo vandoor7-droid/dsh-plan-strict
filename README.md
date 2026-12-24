@@ -73,6 +73,7 @@ node scripts/plan-strict.mjs soft     # → 破甲软化
 | V5 漂移拒绝 | PASS | 单测 7 条：unknown/mixed/单句漂移/无操作分支 → anchor_mismatch 文件零改动；v0.1.8 起单句漂移不再被放行 |
 | 兼容复核 0.1.10 | PASS | DSH 0.3.0-rc.4 官方 tarball + dsh-purge-community 1.8.15：#63 三对锚点逐字未变（PAIRS 未改），仅 dsh-base 整文件基线哈希随 rc.4 更新；sessionProjections.snapshot → getProjections 适配（旧宿主回落）；lab（rc.4）8/8 |
 | 动态提醒 0.1.11 | PASS | 单测 103/103；文件级 lab（rc.4）8/8；rc.4 隔离 lab 真实出站请求捕获（virtual 本地网关 / 零真实额度）：即时提醒紧跟用户消息，timed 首见 step 7/19/31/43/55 对应 t+90.434s/271.263s/452.081s/632.809s/813.526s（后续间隔 180.829/180.818/180.728/180.717s，5 条验证不限次），退出与开关关闭对照通过；无头 Edge 设置页三开关渲染且可拨动即时生效，截图留档 |
+| 兼容复核 rc.5 / alpha.1 | PASS | 隔离 lab（virtual 网关 `127.0.0.1:4792` / **零真实额度**）：rc.5 与 0.4.0-alpha.1 各建独立 profile；两版四文件 strict 后与**各自官方原文**逐字节一致（PAIRS 三对锚点各命中 1 次、零软化命中）；漂移拒绝、自愈、RPC、设置页开关双向读回均 PASS。证据 `ps-compat-012/evidence/runtime-report-rc5.json`、`runtime-report-alpha.json`、`ui-rc5.png`、`ui-alpha.png` |
 
 ## 开发
 

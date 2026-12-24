@@ -17,6 +17,16 @@
 - `lib/hooks.js`：`PLAN_GUARD_TEXT` 改为强语义版本——明确“live、不是 earlier turns 的遗留”、批准只认 `exit_plan_mode approved=true`、用户口语同意与工具存在都不算许可、动手前改为提交计划，并保留 boost 优先级裁决。
 - 功能开关扩为三个：`approvalNotice` / `planGuard` / **`planReminder`**（默认全开、即时生效）。`lib/detect.js`、`lib/rpc-core.js`、`client.js` 设置页同步；设置页第三项显示「计划模式提醒（消息后 + 运行中）」。
 
+### 后验兼容复核（2026-12-24：DSH 0.3.0-rc.5 与 0.4.0-alpha.1，未改码）
+
+- 接缝静态 diff：四目标文件、`plan-mode`（set/exit_plan_mode/plan:policy）、`agent-loop` 的 `preStep`、`session-projection`、`createUserMessage`、`webServer.register`、客户端 `ui-settings` —— rc.5 与 rc.4 **逐字/逐字节相同**；alpha.1 功能代码同样相同，仅注释改写与相邻新增块（auxiliary-model 等）导致整文件哈希变化。`PAIRS` 三对锚点在两版各命中 1 次、软化命中 0。
+- 隔离 lab 实测（本地 virtual 网关 / **零真实额度**，两平面各自独立 `DSH_HOME` 与 profile）：
+  - rc.5：8/8 PASS —— 逐字节（四文件 strict 后等于 rc.5 官方，哈希与 `BASELINE_SHA256` 一致）、自愈（soft×4+期望 strict→重启→strict×4）、漂移拒绝（单句改写→`anchor_mismatch` 且文件字节未变）、即时提醒（紧跟用户消息 0.31s）、timed（90.69s / 271.41s，间隔 180.72s 且追加请求末尾）、RPC（features / setFeature 双向 / 非法键拒绝 / set strict）、设置页（三开关渲染，开→关→开 双向读回）、破甲包加载。
+  - alpha.1：V1–V4 与 V6–V8 PASS（逐字节对齐 alpha 官方、哈希 2B4A3DB8/AD708C3B/9319099C/D5523252）；V5 验到即时 0.29s 与首条 timed 90.81s，270s 第二条未复跑（rc.5 已完整覆盖）。
+- 退出后守卫行仍随请求出现：rc.4 同流程复现同样现象 → 属既存行为，非新版本回归，另案处理。
+- 破甲 `dsh-purge-community@1.8.15` 对 rc.5 与 alpha.1 均打印「未在已验证清单内：仍可应用」（其 `compatibility.dsh` 声明 `>=0.2.1-rc.1 <0.4.0-0`，`dshReleases` 仅登记到 `0.3.0-rc.4`）——属其自述口径，不构成本插件不兼容。
+- 结论：**0.1.11 在 rc.5 与 0.4.0-alpha.1 上无需改码**。本次未升版本、未打 tag、未发 npm（纯文档）。
+
 ### 验证
 
 - 单测 103/103：新增 `tests/plan-reminder.spec.mjs`（文本/消息形状/用户消息定位/90s、180s 边界/无限次/重置/异常入参），扩展 `plugin-wiring`（真实安装器瀑布、即时位置、timed 节奏、退出、开关隔离、判态回落）、`features`/`rpc-core` 三键行为。
