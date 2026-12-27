@@ -5,7 +5,7 @@ import path from "node:path";
 import os from "node:os";
 import { PAIRS } from "../lib/snapshots.js";
 import { applyStrict, applySoft, detectState } from "../lib/strict-core.js";
-import { detectPurgeEnvironment, readStateFile, writeStateFile } from "../lib/detect.js";
+import { detectPurgeEnvironment, readStateFile, writeStateFile, writeFeatures } from "../lib/detect.js";
 import { selfHeal } from "../lib/heal.js";
 
 const official = ["head", PAIRS[0].official, "m", PAIRS[1].official, "t", PAIRS[2].official, "end"].join("\n");
@@ -104,4 +104,11 @@ test("selfHeal 返回值始终带 refused 数组", () => {
   assert.deepEqual(selfHeal(aiBase).refused, []);
   assert.equal(selfHeal(null).skipped, "no-expected-state");
   assert.deepEqual(selfHeal(null).refused, []);
+});
+
+test("V1: feature-only state does not forge evidence that Purge #63 was applied", () => {
+  const { aiBase } = fakeEnv();
+  writeFeatures({ planReminder: false });
+  assert.equal(detectPurgeEnvironment(aiBase).installed, false);
+  assert.equal(detectPurgeEnvironment(aiBase).reason, "patch-63-not-applied");
 });

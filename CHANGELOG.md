@@ -1,3 +1,13 @@
+# 0.1.12
+
+## DSH 0.4.0-rc.1 适配与状态回归修复
+
+- 逐字核对 dsh-purge-community 1.9.3 / 1.8.15 的 #63 与 DSH 0.4.0-rc.1 官方原文：三对替换锚点保持不变；新增 `HOST_BASELINES` 对照历史版本官方四文件 SHA-256，保留 `BASELINE_SHA256`（rc.4）供旧诊断使用。完整官方字节校验不覆盖其他 Purge 补丁独立修改，例如 cordis preset 的 persona prefix；strict/soft 只回转 #63。
+- `detectPurgeEnvironment`：仅写入 feature 开关、不含 strict/soft 状态的 state.json 不再被误判为 #63 已应用。
+- CLI 及 RPC strict/soft 切换保留独立 `features`、`featuresUpdatedAt` 及其他状态字段，不会悄然把关闭的运行时功能恢复为默认开启。
+- 客户端移除不必要的 `@deepseek-ai/dsh-client-ui-slots` manifest 依赖（0.2.2-rc.5 的标准 CLI 安装不提供独立包）。仍通过宿主 `slots`/`locale` 服务挂载设置面板。
+- 新增可重复运行的隔离 lab 驱动，实际调用已校验的 dsh-purge-community #63 apply 引擎及 host RPC，使用本机假模型、禁止外部 TCP 及用户生产 profile。时间与 UI 回归需要实际宿主执行，不能用单元测试代替。
+
 # 0.1.11
 
 ## 计划模式动态提醒 + 守卫文案强化（不硬拦截）

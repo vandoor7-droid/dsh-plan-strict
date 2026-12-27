@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // CLI: node scripts/plan-strict.mjs [status|strict|soft]
 // 直接做磁盘手术并写期望态；宿主下次启动时 selfHeal 会核对。
-import { detectAiBase, detectPurgeEnvironment, readStateFile, writeStateFile } from "../lib/detect.js";
+import { detectAiBase, detectPurgeEnvironment, readStateFile, writeExpectedStrict } from "../lib/detect.js";
 import { targetFiles } from "../lib/snapshots.js";
 import { detectState, surgery } from "../lib/strict-core.js";
 import fs from "node:fs";
@@ -35,6 +35,6 @@ for (const f of targetFiles(aiBase)) {
   console.log((r.ok ? "OK " : "FAIL") + "  " + f.split("/").pop() + "  " + JSON.stringify(r));
   if (!r.ok) okAll = false;
 }
-if (okAll) writeStateFile({ strict: target === "strict", updatedAt: new Date().toISOString() });
+if (okAll) writeExpectedStrict(target === "strict");
 console.log(okAll ? "done; restart DSH to load" : "failed; files untouched where anchors mismatched");
 process.exit(okAll ? 0 : 1);

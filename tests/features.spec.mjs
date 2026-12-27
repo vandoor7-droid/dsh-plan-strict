@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { DEFAULT_FEATURES, readFeatures, writeFeatures } from '../lib/detect.js'
+import { DEFAULT_FEATURES, readFeatures, writeFeatures, writeExpectedStrict } from '../lib/detect.js'
 
 /** 每次用独立 DSH_HOME，避免碰到真实 state.json。 */
 function withHome(fn) {
@@ -107,3 +107,18 @@ test('readFeatures: tolerates a UTF-8 BOM written by external editors', () => {
     assert.deepEqual(readFeatures(), { approvalNotice: false, planGuard: true, planReminder: false })
   })
 })
+test('writeExpectedStrict: CLI and RPC strict/soft toggles preserve independent features and metadata', () => {
+  withHome(home => {
+    const features = { approvalNotice: false, planGuard: true, planReminder: false };
+    writeState(home, { strict: false, features, featuresUpdatedAt: 'sentinel', extra: 1 });
+    for (const expected of [true, false]) {
+      writeExpectedStrict(expected);
+      const state = readState(home);
+      assert.equal(state.strict, expected);
+      assert.deepEqual(state.features, features);
+      assert.equal(state.featuresUpdatedAt, 'sentinel');
+      assert.equal(state.extra, 1);
+      assert.ok(typeof state.updatedAt === 'string');
+    }
+  });
+});

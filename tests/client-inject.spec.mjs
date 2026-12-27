@@ -54,3 +54,10 @@ test("BASELINE_SHA256 每项都是 64 位大写十六进制", () => {
     assert.match(String(value), /^[0-9A-F]{64}$/, `${key} 的基线哈希格式不对`);
   }
 });
+
+test("client manifest uses the host-owned slots service without declaring an unnecessary slots module", () => {
+  const source = fs.readFileSync(new URL("../client.js", import.meta.url), "utf8");
+  assert.ok(!inject.includes("@deepseek-ai/dsh-client-ui-slots"), "legacy host does not ship that standalone module");
+  assert.match(source, /const inject = \["slots", "locale"\]/);
+  assert.doesNotMatch(source, /require\(["']@deepseek-ai\/dsh-client-ui-slots["']\)/);
+});
