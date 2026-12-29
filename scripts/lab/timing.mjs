@@ -18,7 +18,7 @@ fs.writeFileSync(overlay,fs.readFileSync(overlay,'utf8').replace(/http:\/\/127\.
 let h
 try {
   h=await launch(lab)
-  assert.equal((await h.status()).version,'0.1.12')
+  assert.equal((await h.status()).version,lab.pluginVersion)
   const ws=await h.remote('workspace/create',{request:{path:lab.cwd}})
   const s=await h.remote('session/create',{request:{workspaceId:ws.workspace.workspaceId||ws.workspace.id,agentPreset:'standard'}})
   const sessionId=s.sessionId

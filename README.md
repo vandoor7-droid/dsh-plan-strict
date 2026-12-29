@@ -10,7 +10,7 @@ dsh-purge #63（OFFICIAL_PLAN_MODE_NEUTRAL，计划模式软化）的**单补丁
 
 dsh-purge 的补丁开关只有组级粒度（`permissionPatches`）与 opt-in（#18/#19）；#63 属于"普通默认补丁"——**无任何官方开关**，且每次点「应用」都会重打。本插件补上这一个开关：
 
-- **strict**：四个宿主 preset 的 plan-mode 段恢复为官方原文（逐字节，基线锚定 .dshpurge.bak，SHA-256 见 lib/snapshots.js）
+- **strict**：宿主实际声明的 plan-mode 段（历史四文件；0.4.1-alpha.1 起三个）恢复为官方原文（逐字节，基线锚定 .dshpurge.bak，SHA-256 见 lib/snapshots.js）
 - **soft**：恢复 dsh-purge #63 的软化文本
 - **自愈**：期望态持久化于 `$DSH_HOME/dsh-plan-strict/state.json`；purge 点「应用」重打 #63 后，宿主重启时自动纠正回期望态——apply 循环终结
 - 切换后需重启 DSH（plan-mode 文本在插件实例构造时固化）；旧会话同样走新文本
@@ -52,7 +52,7 @@ npm 包页：<https://www.npmjs.com/package/dsh-plan-strict>
 
 ## 使用
 
-- **面板**：设置页「计划模式」标签（与「模型切换」并列）——状态三行（破甲环境/期望态/磁盘态）+ 严格/软化双按钮 + 四文件逐条状态
+- **面板**：设置页「计划模式」标签（与「模型切换」并列）——状态三行（破甲环境/期望态/磁盘态）+ 严格/软化双按钮 + 实际目标文件逐条状态
 - **CLI**（免宿主）：
 ```sh
 node scripts/plan-strict.mjs status   # 查看当前态

@@ -23,8 +23,16 @@ const ids = process.argv.includes('--identity') ? [43, 63] : [63]
 const reports = await applyPatches(aiBase, ids.map(id => ALL_PATCHES.find(p => p.id === id)), { surface: 'web' })
 assert.equal(reports.length, ids.length)
 for (const r of reports) {
-  assert.equal(r.missing, 0)
-  assert.ok(r.applied + r.already >= 4, JSON.stringify(r))
+  if (r.patch_id === 63) {
+    const count = targetFiles(aiBase).length
+    // Purge 1.9.3 still reports the retired cordis key as missing on 0.4.1-alpha.1.
+    // Require every active, officially declared target to be applied, not a simulated success.
+    assert.equal(r.missing, 4-count)
+    assert.equal(r.applied + r.already, count, JSON.stringify(r))
+  } else {
+    assert.equal(r.missing, 0)
+    assert.ok(r.applied + r.already >= 4, JSON.stringify(r))
+  }
   assert.ok(['applied', 'already'].includes(r.status), JSON.stringify(r))
 }
 for (const f of targetFiles(aiBase)) {

@@ -19,26 +19,27 @@ try {
   lab=prepare({host:hostPath,plugin,purge,gateway:g.origin})
   report.version=lab.version
   const files=targetFiles(lab.aiBase)
+  const targetCount=files.length
   const hashes=()=>files.map(sha)
   const states=()=>files.map(f=>detectState(fs.readFileSync(f,'utf8')).state)
   const official=Object.values(HOST_BASELINES[lab.version]).map(x=>x.toLowerCase())
   assert.deepEqual(hashes(),official); pass('official-release-byte-hashes',official)
   assert.equal(lab.cli('strict').status,1); assert.deepEqual(hashes(),official); pass('V1-CLI-refuses-pristine')
   const original = files.map(f=>fs.readFileSync(f,'utf8'))
-  const actualApply=lab.apply(); assert.deepEqual(states(),Array(4).fill('soft')); pass('V8-real-Purge-63-apply',actualApply)
+  const actualApply=lab.apply(); assert.deepEqual(states(),Array(targetCount).fill('soft')); pass('V8-real-Purge-63-apply',actualApply)
   // Actual Purge also normalizes the DSH-persona prefix in the cordis preset.
   // Verify that ONLY the known independent rewrite (if any) remains after #63 reversal.
-  const independent = original.map((text,i) => i===3 ? text.replace(/              prefix: >-\r?\n                You are a coding agent powered by the \{\{model\}\} model\.\r?\n                You help the user customize DeepSeek Harness itself\./, '              prefix: ""') : text)
+  const independent = original.map((text,i) => files[i].endsWith("/presets/cordis.patch.yml") ? text.replace(/              prefix: >-\r?\n                You are a coding agent powered by the \{\{model\}\} model\.\r?\n                You help the user customize DeepSeek Harness itself\./, '              prefix: ""') : text)
   const postPurgeStrict = files.map(f=>applyStrict(fs.readFileSync(f,'utf8')).text)
-  for (let i=0;i<4;i++) assert.ok(postPurgeStrict[i]===original[i]||postPurgeStrict[i]===independent[i],'Unexpected non-#63 change in target '+i)
+  for (let i=0;i<targetCount;i++) assert.ok(postPurgeStrict[i]===original[i]||postPurgeStrict[i]===independent[i],'Unexpected non-#63 change in target '+i)
   const expected=postPurgeStrict.map(text=>createHash('sha256').update(text).digest('hex'))
   pass('independent-Purge-persona-rewrite-preserved', {strictHashes:expected,pristine:official})
   assert.equal(lab.cli('strict').status,0); assert.deepEqual(hashes(),expected); pass('V2-V7-CLI-strict-normalized-hashes')
-  assert.equal(lab.cli('soft').status,0); assert.deepEqual(states(),Array(4).fill('soft')); pass('V7-CLI-soft')
+  assert.equal(lab.cli('soft').status,0); assert.deepEqual(states(),Array(targetCount).fill('soft')); pass('V7-CLI-soft')
   assert.equal(lab.cli('strict').status,0); assert.deepEqual(hashes(),expected)
-  const reapplied=lab.apply(); assert.deepEqual(states(),Array(4).fill('soft')); pass('real-Purge-reapply',reapplied)
+  const reapplied=lab.apply(); assert.deepEqual(states(),Array(targetCount).fill('soft')); pass('real-Purge-reapply',reapplied)
   host=await launch(lab)
-  await until(async()=>JSON.stringify(states())===JSON.stringify(Array(4).fill('strict')),'self-heal',20000)
+  await until(async()=>JSON.stringify(states())===JSON.stringify(Array(targetCount).fill('strict')),'self-heal',20000)
   assert.deepEqual(hashes(),expected); pass('V4-real-Purge-reapply-startup-heals')
   const status=await host.status(); assert.equal(status.version,lab.pluginVersion); assert.equal(status.purgeInstalled,true)
   pass('V8-installed-host-runtime', {version:status.version, purgeInstalled:status.purgeInstalled})
@@ -48,11 +49,24 @@ try {
   assert.equal((await host.rpc('features')).value.planReminder,false)
   assert.equal((await host.rpc('setFeature',{features:{planReminder:true}})).ok,true)
   pass('RPC-features-survive-mode-switch')
-  const drift=fs.readFileSync(files[3],'utf8').replace(PAIRS[2].official,'DRIFTED HOST TEXT')
-  fs.writeFileSync(files[3],drift,'utf8'); const rejected=await host.rpc('set',{strict:false}); assert.equal(rejected.ok,false)
-  assert.equal(fs.readFileSync(files[3],'utf8'),drift); fs.writeFileSync(files[3],drift.replace('DRIFTED HOST TEXT',PAIRS[2].official),'utf8')
+  const driftFile=files.at(-1)
+  const drift=fs.readFileSync(driftFile,'utf8').replace(PAIRS[2].official,'DRIFTED HOST TEXT')
+  fs.writeFileSync(driftFile,drift,'utf8'); const rejected=await host.rpc('set',{strict:false}); assert.equal(rejected.ok,false)
+  assert.equal(fs.readFileSync(driftFile,'utf8'),drift); fs.writeFileSync(driftFile,drift.replace('DRIFTED HOST TEXT',PAIRS[2].official),'utf8')
   // Repair the unaffected files after a failed per-file operation before runtime tests.
   assert.equal((await host.rpc('set',{strict:true})).ok,true); assert.deepEqual(hashes(),expected); pass('V5-drift-refusal-and-recovery')
+  const missing=files.at(-1), savedBytes=fs.readFileSync(missing), beforeMissing=files.slice(0,-1).map(sha);
+  fs.renameSync(missing,missing+'.fixture-missing');
+  try {
+    assert.equal((await host.rpc('set',{strict:false})).ok,false);
+    assert.deepEqual(files.slice(0,-1).map(sha),beforeMissing);
+    assert.equal(lab.cli('soft').status,1);
+    assert.deepEqual(files.slice(0,-1).map(sha),beforeMissing);
+  } finally { fs.renameSync(missing+'.fixture-missing',missing); }
+  assert.deepEqual(fs.readFileSync(missing),savedBytes);
+  assert.equal((await host.rpc('set',{strict:true})).ok,true);
+  pass('required-active-target-missing-no-other-rewrite');
+
   if(mode==='files') { report.status='PASS' }
   else {
     const ws=await host.remote('workspace/create',{request:{path:lab.cwd}})
@@ -62,7 +76,7 @@ try {
     const send=text=>host.remote('session/prompt',{request:{sessionId,mode:'queue',requestId:randomUUID(),content:[{type:'text',text}]}})
     const waitTurn=async()=>{ await delay(800); }
     const initial=await command('/plan'); assert.equal(initial.result.kind,'success')
-    let n=0; g.set(r=>{n++; console.log('OFFERED',n,r.tools); if(n===1){ const tool=r.tools.find(x=>x==='read'||x==='read_file'); if(tool) return {tool,args:{path:'marker.txt'}} } return {text:'Read-only plan.'}})
+    let n=0; g.set(r=>{n++; console.log('OFFERED',n,r.tools); if(n===1){ const tool=r.tools.find(x=>x==='read'||x==='read_file'); if(tool) return {tool,args:{file_path:join(lab.cwd,'marker.txt')}} } return {text:'Read-only plan.'}})
     await send('Probe offered read-only tools'); await until(()=>g.requests.length>=1,'first request')
     await delay(1200)
     const first=g.requests[0]
