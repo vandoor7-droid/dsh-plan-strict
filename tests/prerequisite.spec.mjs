@@ -67,10 +67,36 @@ test("missing prerequisite exposes diagnostics, denies writes, refresh activates
   assert.ok(files.every(f => fs.readFileSync(f, "utf8") === strict));
   assert.equal(service.setFeatures({ planReminder: true }).ok, true);
 
+  // A coherent read-only group is still structurally valid for existing
+  // notifications/guard, but not for any disk mutation.
+  fs.chmodSync(files[1], 0o444);
+  assert.equal(service.status().writable, false);
+  assert.equal(service.runtimeEnabled(), true);
+  // Mixed + read-only is not a valid runtime group. Its mixed status must
+  // survive the simultaneous access error.
+  fs.writeFileSync(files[0], soft);
+  assert.equal(service.status().reason, "group_mixed");
+  assert.equal(service.runtimeEnabled(), false);
+  assert.equal(service.status().files[1].reason, "not_writable");
+  assert.equal(service.status().files[1].groupMixed, true);
+  fs.writeFileSync(files[0], strict);
+  fs.chmodSync(files[1], 0o644);
+
   fs.unlinkSync(files[0]);
   assert.equal(service.status().purgeInstalled, false);
   assert.equal(service.status().writable, false);
   assert.equal(service.runtimeEnabled(), false);
+  // Persisted expected state remains, but the environment is unavailable.
+  // Make a new service to exercise constructor/startup self-heal.
+  const stateFile = path.join(process.env.DSH_HOME, "dsh-plan-strict/state.json");
+  const priorState = fs.readFileSync(stateFile);
+  const eventCount = events.length, sectionCount = sections.length;
+  const absent = new PlanStrict(ctx);
+  await absent.selfHeal();
+  assert.equal(absent.status().lastHeal.skipped, "targets-missing");
+  assert.deepEqual(fs.readFileSync(stateFile), priorState);
+  assert.equal(events.length, eventCount);
+  assert.equal(sections.length, sectionCount);
   assert.equal((await service.set(true)).ok, false);
   assert.equal(service.setFeatures({ planReminder: true }).ok, false);
   assert.equal(sections[0].text({ agent: { session: {} } }), "");
