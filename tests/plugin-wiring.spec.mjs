@@ -1,13 +1,13 @@
 // 集成夹具：用最小假 ctx 驱动插件真实的安装器。
 // v0.1.4 起通道 A 改成两段式：
-//   tools/post-execute  只标记「刚批准」并把守卫行熄掉
-//   agent/pre-step      下一次请求组装时 prepend 通知（prime-memory 同款路径）
+//   tools/post-execute  仅登记候选；宿主提交真实退出事件后才可提示
+//   agent/pre-step      保持宿主决定与取消语义，并在真实退出后 prepend 一次通知
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
-import { installApprovalInjection, installApprovalNotice, installPlanGuard, installPlanReminder, PLAN_GUARD_TEXT } from '../lib/hooks.js'
+import { installApprovalInjection, installApprovalNotice, installPlanGuard, installPlanReminder, installHooks, PLAN_GUARD_TEXT } from '../lib/hooks.js'
 import { NOTICE_TEXT, DISABLE_ENV } from '../lib/approval-notice.js'
 import { PLAN_REMINDER_TEXT } from '../lib/plan-reminder.js'
 
@@ -16,6 +16,7 @@ function fakeCtx({ planActive = false, hasProjections = true } = {}) {
   const listeners = new Map()
   const sections = []
   const logs = []
+  const cleanups = []
   const projections = {
     snapshot: () => ({ asOfSeq: 0, values: { plan: { active: planActive, pending: false } } }),
   }
@@ -47,9 +48,9 @@ function fakeCtx({ planActive = false, hasProjections = true } = {}) {
       if (name === 'sessionProjections') return hasProjections ? projections : undefined
       return undefined
     },
-    effect: (fn) => fn(),
+    effect: (fn) => { const cleanup = fn(); cleanups.push(cleanup); return cleanup },
   }
-  return { ctx, listeners, sections, logs }
+  return { ctx, listeners, sections, logs, cleanups }
 }
 
 function mount(host, options = {}) {
@@ -64,7 +65,7 @@ function mount(host, options = {}) {
 async function fireWaterfall(host, event, payload, base) {
   const entries = host.listeners.get(event) ?? []
   assert.ok(entries.length > 0, `no listener for ${event}`)
-  let next = async () => base
+  let next = typeof base === 'function' ? base : async () => base
   for (let i = entries.length - 1; i >= 0; i -= 1) {
     const handler = entries[i].handler
     const downstream = next
@@ -104,15 +105,35 @@ function withHome(features, fn) {
   return result
 }
 
-/** 跑一次批准：post-execute 标记，然后 pre-step 取注入结果。 */
-async function approve(host, session) {
+/** Simulate only public, ordinary host lifecycle events. */
+function reviewFixture(host, session = { id: 's1' }, { nested = true } = {}) {
   const agent = { session }
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
-  const decision = await fire(host, 'tools/post-execute', exec,
-    { isError: false, value: { approved: true }, content: [] },
-    async () => ({ kind: 'accept' }))
-  const injected = await fireWaterfall(host, 'agent/pre-step', { agent },
-    { kind: 'enter', messages: [{ id: 'existing' }] })
+  const controller = new AbortController()
+  const exec = { name: 'exit_plan_mode', arguments: {}, agent, signal: controller.signal, rootCallId: 'root' }
+  if (nested) exec.parent = Symbol('outer')
+  fire(host, 'session/event', session, { type: 'turn/start', data: { turn: 1 } })
+  fire(host, 'session/event', session, { type: 'plan/mode', data: { active: true } })
+  fire(host, 'session/event', session, { type: 'step/start', data: { turn: 1, step: 1 } })
+  const post = async (result = { isError: false, value: { approved: true }, content: [] }, downstream = { kind: 'accept' }) =>
+    fire(host, 'tools/post-execute', exec, result, async () => downstream)
+  const root = (isError = false) => fire(host, 'session/event', session, {
+    type: 'tool/result', data: { turn: 1, step: 1, message: { toolCallId: exec.rootCallId, isError } },
+  })
+  const emitMode = active => fire(host, 'session/event', session, { type: 'plan/mode', data: { active } })
+  const step = (opts = {}) => fireWaterfall(host, 'agent/pre-step', {
+    agent, signal: controller.signal, turn: 1, step: 2, ...opts.payload,
+  }, opts.base ?? (async () => {
+    if (opts.commit !== false && !controller.signal.aborted) emitMode(false)
+    return { kind: 'enter', messages: opts.messages ?? [] }
+  }))
+  return { agent, controller, exec, post, root, step, emitMode }
+}
+
+async function approve(host, session, options) {
+  const review = reviewFixture(host, session, options)
+  const decision = await review.post()
+  review.root()
+  const injected = await review.step({ messages: [{ id: 'existing' }] })
   return { decision, injected }
 }
 
@@ -145,12 +166,10 @@ test('approval: notice source is a flat plugin kind with a notice form', async (
 test('approval: not approved -> nothing injected', async () => {
   const host = fakeCtx()
   mount(host)
-  const agent = { session: { id: 's1' } }
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
-  await fire(host, 'tools/post-execute', exec,
-    { isError: false, value: { approved: false }, content: [] },
-    async () => ({ kind: 'accept' }))
-  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
+  const review = reviewFixture(host)
+  await review.post({ isError: false, value: { approved: false }, content: [] })
+  review.root()
+  const injected = await review.step({ commit: false })
   assert.equal(injected.messages.length, 0)
 })
 
@@ -158,24 +177,17 @@ test('approval: standard-preset direct call (no parent) also injects', async () 
   // standard 预设下 exit_plan_mode 是模型直调，没有 parent；v0.1.3 漏了这条路径。
   const host = fakeCtx()
   mount(host)
-  const agent = { session: { id: 's1' } }
-  await fire(host, 'tools/post-execute',
-    { name: 'exit_plan_mode', arguments: {}, agent },
-    { isError: false, value: { approved: true }, content: [] },
-    async () => ({ kind: 'accept' }))
-  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
-  assert.equal(injected.messages.length, 1, 'direct call gets the notice too')
+  const { injected } = await approve(host, { id: 's1' }, { nested: false })
+  assert.equal(injected.messages.length, 2, 'direct call gets the notice too')
 })
 
 test('approval: error result is left alone', async () => {
   const host = fakeCtx()
   mount(host)
-  const agent = { session: { id: 's1' } }
-  await fire(host, 'tools/post-execute',
-    { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent },
-    { isError: true, value: { approved: true }, content: [] },
-    async () => ({ kind: 'accept' }))
-  const injected = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
+  const review = reviewFixture(host)
+  await review.post({ isError: true, value: { approved: true }, content: [] })
+  review.root()
+  const injected = await review.step({ commit: false })
   assert.equal(injected.messages.length, 0)
 })
 
@@ -203,18 +215,167 @@ test('approval: feature flag off stays silent', async () => {
 test('approval: repeated post-execute never injects twice', async () => {
   const host = fakeCtx()
   mount(host)
-  const session = { id: 's1' }
-  const agent = { session }
-  const exec = { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent }
-  for (let i = 0; i < 3; i += 1) {
-    await fire(host, 'tools/post-execute', exec,
-      { isError: false, value: { approved: true }, content: [] },
-      async () => ({ kind: 'accept' }))
-  }
-  const first = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
+  const review = reviewFixture(host)
+  for (let i = 0; i < 3; i += 1) await review.post()
+  review.root()
+  const first = await review.step()
   assert.equal(first.messages.length, 1, 'one notice')
-  const second = await fireWaterfall(host, 'agent/pre-step', { agent }, { kind: 'enter', messages: [] })
+  const second = await review.step({ commit: false })
   assert.equal(second.messages.length, 0, 'consumed once')
+})
+
+// ---------------------------------------------------------------- approval boundary regression
+test('approval: official block or replacement retains original decision and no notice', async () => {
+  for (const downstream of [
+    { kind: 'block', feedback: [] }, { kind: 'accept', value: { approved: false } },
+    { kind: 'unknown' },
+  ]) {
+    const host = fakeCtx()
+    mount(host)
+    const review = reviewFixture(host)
+    assert.equal(await review.post(undefined, downstream), downstream)
+    review.root()
+    const out = await review.step()
+    assert.deepEqual(out.messages, [])
+  }
+})
+
+test('approval: failed root does not emit notice even after a committed inactive event', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const review = reviewFixture(host)
+  await review.post()
+  review.root(true)
+  assert.deepEqual((await review.step()).messages, [])
+})
+
+test('approval: rejected or failed boundary cannot emit now or on a later step', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const review = reviewFixture(host)
+  await review.post()
+  review.root()
+  const rejected = { kind: 'reject', reason: 'not accepted' }
+  assert.equal(await review.step({ base: rejected }), rejected)
+  assert.deepEqual((await review.step()).messages, [])
+  const review2 = reviewFixture(host, { id: 's2' })
+  await review2.post()
+  review2.root()
+  const enter = { kind: 'enter', messages: [] }
+  assert.equal(await review2.step({ base: enter }), enter)
+  assert.deepEqual((await review2.step()).messages, [], 'a later successful append cannot reuse failed evidence')
+})
+
+test('approval: cancellation and manual reselection cannot leave a stale notice', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const cancelled = reviewFixture(host)
+  await cancelled.post()
+  cancelled.root()
+  cancelled.controller.abort()
+  assert.deepEqual((await cancelled.step()).messages, [])
+  const chosen = reviewFixture(host, { id: 's2' })
+  await chosen.post()
+  chosen.root()
+  const narration = { source: { kind: 'plan-mode' }, content: [] }
+  assert.deepEqual((await chosen.step({ messages: [narration] })).messages, [narration])
+  const reselected = reviewFixture(host, { id: 's3' })
+  await reselected.post()
+  reselected.root()
+  fire(host, 'session/event', reselected.agent.session, { type: 'command/run', data: { name: 'plan' } })
+  assert.deepEqual((await reselected.step()).messages, [])
+})
+
+test('approval: different turn, agent or session cannot inherit approval evidence', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const review = reviewFixture(host)
+  await review.post()
+  review.root()
+  assert.deepEqual((await review.step({ payload: { turn: 2 } })).messages, [])
+  const another = reviewFixture(host, { id: 's2' })
+  await another.post()
+  another.root()
+  assert.deepEqual((await another.step({ payload: { agent: { session: another.agent.session } } })).messages, [])
+  const third = reviewFixture(host, { id: 's3' })
+  await third.post()
+  third.root()
+  const other = await third.step({ payload: { agent: { session: { id: 's3' } } }, commit: false })
+  assert.deepEqual(other.messages, [])
+  assert.equal((await third.step()).messages.length, 1, 'origin retains its own evidence')
+})
+
+test('approval: changing feature generation invalidates in-flight approval', async () => {
+  await withHome({ approvalNotice: true }, async () => {
+    const host = fakeCtx()
+    mount(host)
+    const review = reviewFixture(host)
+    await review.post()
+    review.root()
+    const file = path.join(process.env.DSH_HOME, 'dsh-plan-strict', 'state.json')
+    fs.writeFileSync(file, JSON.stringify({ features: { approvalNotice: false }, featuresUpdatedAt: '1' }))
+    fs.writeFileSync(file, JSON.stringify({ features: { approvalNotice: true }, featuresUpdatedAt: '2' }))
+    assert.deepEqual((await review.step()).messages, [])
+  })
+})
+
+test('approval: reset and separate hook lifetimes never inherit earlier pending evidence', async () => {
+  const host = fakeCtx()
+  let enabled = true
+  const hooks = installHooks(host.ctx, { enabled: () => enabled })
+  const review = reviewFixture(host)
+  await review.post()
+  review.root()
+  hooks.reset()
+  assert.deepEqual((await review.step()).messages, [])
+  const second = reviewFixture(host)
+  await second.post()
+  second.root()
+  enabled = false
+  assert.deepEqual((await second.step()).messages, [])
+  enabled = true
+  assert.deepEqual((await second.step()).messages, [])
+  const another = fakeCtx()
+  mount(another)
+  const newStep = await fireWaterfall(another, 'agent/pre-step', {
+    agent: second.agent, turn: 1, step: 2, signal: second.controller.signal,
+  }, { kind: 'enter', messages: [] })
+  assert.deepEqual(newStep.messages, [])
+})
+
+test('approval: no root completion or interrupted next cannot produce a notice', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const review = reviewFixture(host)
+  await review.post()
+  assert.deepEqual((await review.step()).messages, [])
+  const interrupted = reviewFixture(host, { id: 's2' })
+  await interrupted.post()
+  interrupted.root()
+  const decision = { kind: 'enter', messages: [] }
+  const out = await interrupted.step({ base: async () => {
+    interrupted.emitMode(false)
+    interrupted.controller.abort()
+    return decision
+  } })
+  assert.equal(out, decision)
+  assert.deepEqual((await interrupted.step()).messages, [])
+})
+
+test('approval: unload resets pending evidence even when old callback is still running', async () => {
+  const host = fakeCtx()
+  mount(host)
+  const review = reviewFixture(host)
+  await review.post()
+  review.root()
+  const decision = { kind: 'enter', messages: [] }
+  const out = await review.step({ base: async () => {
+    host.cleanups.forEach(fn => fn())
+    review.emitMode(false)
+    return decision
+  } })
+  assert.equal(out, decision)
+  assert.deepEqual((await review.step()).messages, [])
 })
 
 // ---------------------------------------------------------------- 通道 C
@@ -349,8 +510,12 @@ test('approval silences the guard, so the same request never says both', async (
   const session = { id: 's1' }
   const agent = { session }
   assert.equal(host.sections[0].text({ agent }), PLAN_GUARD_TEXT, 'active before approval')
-  const { injected } = await approve(host, session)
-  assert.equal(injected.messages.length, 2, 'notice injected')
+  const review = reviewFixture(host, session)
+  await review.post()
+  review.root()
+  assert.equal(host.sections[0].text({ agent }), PLAN_GUARD_TEXT, 'tool approval alone does not silence guard')
+  const injected = await review.step()
+  assert.equal(injected.messages.length, 1, 'notice injected only after host commits exit')
   assert.equal(host.sections[0].text({ agent }), '', 'guard gone, no contradictory pair')
 })
 // ---------------------------------------------------------------- 动态提醒（0.1.11）
@@ -579,16 +744,14 @@ test('reminder: approval silences the reminder from the next step on', async () 
   await reminderStep(host, session, { turn: 1, stepNo: 1 }) // t=0 initialize
   clock = 90_000
   assert.equal(remindersOf(await reminderStep(host, session, { turn: 1, stepNo: 2 })).length, 1, 'active: first timed at 90s')
-  // 批准：post-execute 只标记并把实时镜像置 false；下一步带着用户消息与通知一起走 pre-step。
-  const agent = { session }
-  await fire(host, 'tools/post-execute',
-    { name: 'exit_plan_mode', parent: Symbol('outer'), arguments: {}, agent },
-    { isError: false, value: { approved: true }, content: [] },
-    async () => ({ kind: 'accept' }))
+  // The host, not post-execute, commits inactive mode at the accepted boundary.
+  const review = reviewFixture(host, session)
+  await review.post()
+  review.root()
   clock = 90_000 + 10 * 180_000
   const u2 = msg('u2', 'user')
-  const out = await reminderStep(host, session, { turn: 1, stepNo: 5, claimed: [u2], base: { kind: 'enter', messages: [u2] } })
-  assert.equal(remindersOf(out).length, 0, 'no plan reminder after approval')
+  const out = await review.step({ payload: { messages: [u2] }, messages: [u2] })
+  assert.equal(remindersOf(out).length, 0, 'no plan reminder after official exit')
   assert.equal(out.messages.filter((m) => m.source && m.source.form === 'notice').length, 1, 'approval notice still delivered')
-  assert.equal(host.sections[0].text({ agent }), '', 'guard also silenced')
+  assert.equal(host.sections[0].text({ agent: review.agent }), '', 'guard also silenced')
 })

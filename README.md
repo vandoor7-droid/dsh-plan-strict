@@ -12,13 +12,13 @@ dsh-purge 的补丁开关只有组级粒度（`permissionPatches`）与 opt-in�
 
 - **strict**：宿主实际声明的 plan-mode 段（历史四文件；0.4.1-alpha.1 起三个）恢复为官方原文（逐字节，基线锚定 .dshpurge.bak，SHA-256 见 lib/snapshots.js）
 - **soft**：恢复 dsh-purge #63 的软化文本
-- **自愈**：期望态持久化于 `$DSH_HOME/dsh-plan-strict/state.json`；purge 点「应用」重打 #63 后，宿主重启时自动纠正回期望态——apply 循环终结
+- **自愈**：期望态持久化于 `$DSH_HOME/dsh-plan-strict/state.json`；purge 点「应用」重打 #63 后，宿主重启时在全部有效文件通过预检的条件下自动纠正回期望态
 - 切换后需重启 DSH（plan-mode 文本在插件实例构造时固化）；旧会话同样走新文本
 - 锚点不匹配一律拒绝写入，绝不盲改：三对锚点缺任何一对（含宿主升级只改写其中一句的漂移）、mixed/unknown 都报 `anchor_mismatch`，文件零改动（v0.1.8 起）
 
 ## 前置依赖
 
-- dsh-purge-community 已安装且 #63 已应用（未破甲时本插件完全惰性，面板置灰显示诊断原因）
+- dsh-purge-community 已安装且 #63 已应用（未满足前置时本插件不安装运行时通知、守卫或提醒，面板保留只读诊断和刷新入口；已安装的监听器也不会产生插件效果，写入操作被拒绝）
 
 ## 兼容性（0.1.12）
 
@@ -63,6 +63,8 @@ node scripts/plan-strict.mjs soft     # → 破甲软化
 
 ## 与 purge 状态机的互操作
 
+整组切换、自愈与 CLI 共用预检：未知锚点、缺文件、单句漂移、混合态或不可写目标会拒绝整组。提交异常时只尝试恢复本次改写且仍匹配本次写入身份与字节的文件；报告外部变更或恢复失败，不覆盖其内容。期望态仅在所有目标成功且验证完成后持久化。此机制不声称具备跨进程原子比较交换或崩溃时整组原子性。
+
 开关 strict 后，purge 面板会把 #63 显示为"未应用/pending"（补丁计数 57→56 之类）——语义一致的正常表现，不是冲突。
 
 ## 验证状态（v0.1.0）
@@ -95,14 +97,9 @@ MIT License.
 
 ## 批准可见（v0.1.2 新增，核心）
 
-PTC 预设下 `exit_plan_mode` 的批准结果是 log-only 子调用——它只写进会话日志（`docs/persistence-catalog.md`：「sub-calls never re-enter model context」），模型只看得见 `run_code` 程序自己的返回值；而 plan-mode 批准时又把对模型的叙述关掉（`dsh-plan-mode/src/index.ts` 的 `narrate:false`）。结果就是**驳回必知、批准永不可见**：模型会一直以为还在等你批准。
+在 PTC 与 standard 预设中，插件观察宿主完成的 `exit_plan_mode` 批准结果；只有宿主明确报告成功且实际离开计划模式时，才允许记录待显示的批准通知。不会将普通对话、失败或拒绝结果视为批准。
 
-本插件补上这条通道：监听 `tools/post-execute`，仅当
-
-- `exec.name === 'exit_plan_mode'` 且 `exec.parent !== undefined`（PTC 嵌套调用，不是原生直调）
-- `result.isError !== true` 且 `result.value.approved === true`
-
-时，先 `await next()`（保留下游的 block/replace 语义），再把一条「计划已获批准，立即执行」的 user 消息并入 `additionalContexts`，由宿主转发到**外层 `run_code`**，在下一次请求进入模型。
+通知不是经 `additionalContexts` 合并至外层工具返回值。插件保留下游工具执行决策，通过 `agent/pre-step` 将通知作为独立 `plugin:plan-strict` 来源送至后续实际进入模型的请求。官方的审批流程及权限检查不由本插件替换。
 
 反向开关：`PLAN_STRICT_NO_NOTICE=1` 关闭本轮注入（lab 反向对照用）。
 

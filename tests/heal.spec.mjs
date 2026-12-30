@@ -86,14 +86,14 @@ test("V5: self-heal 遇单句漂移不改写，记进 refused", () => {
   fs.writeFileSync(targets[3], driftSoft, "utf8");
   writeStateFile({ strict: true, updatedAt: "2026-11-24T00:00:00Z" });
   const r = selfHeal(aiBase);
-  assert.equal(r.healed.length, 3);
+  assert.equal(r.healed.length, 0);
   assert.equal(r.refused.length, 1);
   assert.equal(r.refused[0].file, "cordis.patch.yml");
   assert.equal(r.refused[0].reason, "anchor_mismatch");
   // 漂移文件逐字节未变
   assert.equal(fs.readFileSync(targets[3], "utf8"), driftSoft);
-  for (const f of targets.slice(0, 3)) assert.equal(detectState(fs.readFileSync(f, "utf8")).state, "strict");
-  // 再跑一次：三个已对齐（healed 0），漂移的那个仍记在 refused
+  for (const f of targets.slice(0, 3)) assert.equal(detectState(fs.readFileSync(f, "utf8")).state, "soft");
+  // 再跑一次：整组仍拒绝，未改其他三个，漂移仍可见
   const r2 = selfHeal(aiBase);
   assert.equal(r2.healed.length, 0);
   assert.equal(r2.refused.length, 1);

@@ -93,13 +93,12 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     const [busy, setBusy] = useState(false);
     const [note, setNote] = useState("");
     const load = useCallback(() => {
-      setNote("");
       api("/dsh-plan-strict/status").then(setSt).catch((e) => setSt({ error: String((e && e.message) || e) }));
     }, []);
     useEffect(load, [load]);
 
     const setFeature = (key, value) => {
-      if (busy) return
+      if (busy || !st?.writable) return
       setBusy(true)
       setNote("")
       api("/dsh-plan-strict/setFeature", {
@@ -116,7 +115,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     }
 
     const toggle = (strict) => {
-      if (busy) return;
+      if (busy || !st?.writable) return;
       setBusy(true);
       setNote("");
       api("/dsh-plan-strict/set", {
@@ -137,10 +136,11 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
     const kStyle = { minWidth: 96, opacity: 0.65 };
     const btn = { padding: "6px 14px", borderRadius: 6, cursor: "pointer" };
 
-    const enabled = Boolean(st && st.purgeInstalled);
+    const detected = Boolean(st && st.purgeInstalled);
+    const enabled = Boolean(detected && st.writable);
     const files = (st && st.files) || [];
-    const allStrict = files.length > 0 && files.every((f) => f.state === "strict");
-    const allSoft = files.length > 0 && files.every((f) => f.state === "soft");
+    const allStrict = files.length > 0 && files.every((f) => f.state === "strict" && f.reason !== "anchor_mismatch");
+    const allSoft = files.length > 0 && files.every((f) => f.state === "soft" && f.reason !== "anchor_mismatch");
     const diskText = allStrict ? tr("strict") : allSoft ? tr("soft") : files.length ? "mixed/partial" : tr("loading");
 
     return h("div", { style: { padding: "18px", maxWidth: 680, margin: "0 auto" } },
@@ -151,7 +151,7 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
       st && !st.error ? [
         h("div", { style: card },
           h("div", { style: rowStyle }, h("span", { style: kStyle }, tr("env")),
-            h("b", null, enabled ? "✓ " + tr("envOk") : "✗ " + tr("envNo") + (st.reason ? "（" + st.reason + "）" : ""))),
+            h("b", null, detected ? "✓ " + tr("envOk") : "✗ " + tr("envNo")), st.reason ? h("span", null, tr("reason") + ": " + st.reason) : null),
           h("div", { style: rowStyle }, h("span", { style: kStyle }, tr("expected")),
             h("span", null, st.expectedStrict === null || st.expectedStrict === undefined ? tr("unset") : (st.expectedStrict ? tr("strict") : tr("soft")))),
           h("div", { style: rowStyle }, h("span", { style: kStyle }, tr("disk")), h("span", null, diskText))
@@ -181,12 +181,13 @@ window.__ModuleLoader__.load({ id: "dsh-plan-strict", factory: (require) => {
         note ? h("p", { style: { margin: "10px 0 0" } }, note) : null,
         h("p", { style: { opacity: 0.65, margin: "8px 0 0", fontSize: 13 } }, tr("restartHint")),
         h("p", { style: { opacity: 0.55, margin: "4px 0 0", fontSize: 13 } }, tr("note")),
+        st.lastHeal?.transaction && !st.lastHeal.transaction.ok ? h("p", { style: { color: "#c0392b" } }, tr("failPrefix") + JSON.stringify(st.lastHeal.transaction)) : null,
         h("p", { style: { opacity: 0.55, margin: "4px 0 0", fontSize: 13 } }, tr("approval")),
         h("div", { style: card },
           h("div", { style: { fontWeight: 600 } }, tr("files") + " (" + files.length + ")"),
           h("ul", { style: { margin: "6px 0 0", paddingLeft: 18 } },
             files.map((f) => h("li", { key: f.file, style: { marginTop: 2 } },
-              f.file + " — " + stateLabel(tr, f.state) + "（official " + (f.official === undefined ? "?" : f.official) + " / soft " + (f.soft === undefined ? "?" : f.soft) + "）"))
+              f.file + " — " + stateLabel(tr, f.state) + "（official " + (f.official === undefined ? "?" : f.official) + " / soft " + (f.soft === undefined ? "?" : f.soft) + "）" + (f.reason ? " — " + f.reason : "")))
           )
         )
       ] : null
